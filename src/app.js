@@ -145,6 +145,23 @@ function setInput(p, slot, ...values) {
   }
 }
 const canvas = workspace(() => project, checkpoint, save, setInput);
+const background = $('#background');
+const backgroundKey = 'pinlab.background';
+try {
+  const saved = localStorage.getItem(backgroundKey);
+  if ([...background.options].some((option) => option.value === saved)) background.value = saved;
+} catch (error) {
+  report(error);
+}
+$('#viewport').dataset.background = background.value;
+background.onchange = () => {
+  $('#viewport').dataset.background = background.value;
+  try {
+    localStorage.setItem(backgroundKey, background.value);
+  } catch (error) {
+    report(error);
+  }
+};
 $('#mono').onclick = () => {
   const active = $('#viewport').classList.toggle('monochrome');
   $('#mono').setAttribute('aria-pressed', String(active));

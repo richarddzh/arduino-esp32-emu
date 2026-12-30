@@ -250,10 +250,23 @@ footer {
 #viewport {
   position: relative;
   overflow: hidden;
-  background: radial-gradient(#cbd5e4 1px, transparent 1.2px) 0 0/20px 20px;
+  background: white;
   touch-action: none;
   user-select: none;
   cursor: grab;
+}
+@media screen {
+  #viewport[data-background='gray'] {
+    background: #f0f3f7;
+  }
+  #viewport[data-background='dots'] {
+    background: #f5f8fc radial-gradient(#cbd5e4 1px, transparent 1.2px) 0 0/20px 20px;
+  }
+}
+#background {
+  padding: 7px 5px;
+  border-right: 1px solid #d8e0ed;
+  border-radius: 8px 0 0 8px;
 }
 #scene,
 #wires,

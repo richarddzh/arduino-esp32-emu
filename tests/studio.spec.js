@@ -352,6 +352,26 @@ test('joystick and button drive the screen through the sketch', async ({ page })
   await page.mouse.up();
   await expect.poll(() => pixel(120)).toEqual([0, 255, 255, 255]);
 });
+test('canvas background defaults to plain white and persists separately from the project', async ({
+  page,
+}) => {
+  const viewport = page.locator('#viewport');
+  const background = page.getByLabel('画布背景');
+  await expect(viewport).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(viewport).toHaveCSS('background-image', 'none');
+  await background.selectOption('gray');
+  await expect(viewport).toHaveCSS('background-color', 'rgb(240, 243, 247)');
+  await background.selectOption('dots');
+  await page.reload();
+  await expect(background).toHaveValue('dots');
+  await expect(viewport).toHaveCSS('background-image', /radial-gradient/);
+  await page.emulateMedia({ media: 'print' });
+  await expect(viewport).toHaveCSS('background-image', 'none');
+  await page.emulateMedia({ media: 'screen' });
+  await background.selectOption('white');
+  await expect(viewport).toHaveCSS('background-image', 'none');
+  expect(await page.evaluate(() => localStorage.getItem('pinlab.project.v1'))).toBeNull();
+});
 test('monochrome print fits the circuit after zooming and lists each wire', async ({ page }) => {
   await page.click('#plus');
   await page.click('#plus');
