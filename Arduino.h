@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
 
 using byte = uint8_t;
 using boolean = bool;
@@ -19,6 +20,11 @@ inline bool psramFound(){ return PINLAB_PSRAM != 0; }
 #endif
 #define PROGMEM
 #define F(s) s
+using __FlashStringHelper = char;
+inline bool isDigit(char c){ return c>='0' && c<='9'; }
+inline void randomSeed(unsigned long seed){ if(seed) srand(seed); }
+inline long random(long limit){ return limit>0 ? rand()%limit : 0; }
+inline long random(long first,long last){ return last>first ? first+random(last-first) : first; }
 #define PINLAB(name) __attribute__((import_module("lab"),import_name(#name)))
 extern "C" {
   PINLAB(mode) void pinMode(int,int);
@@ -31,6 +37,9 @@ extern "C" {
   PINLAB(pwm) void analogWrite(int,int);
   PINLAB(wait) void delay(unsigned long);
   PINLAB(time) unsigned long millis();
+  PINLAB(micros) unsigned long micros();
+  PINLAB(serialInput) int serialInput(bool consume);
+  PINLAB(adjustClock) void adjustClock(bool secondary,uint32_t timestamp);
   PINLAB(sound) void sound(int,int,int);
   PINLAB(tfOpen) int tfOpen(const char*);
   PINLAB(tfRead) int tfRead(int,int);
@@ -38,6 +47,7 @@ extern "C" {
   PINLAB(audioFile) int audioFile(int,int,int,const char*,int);
   PINLAB(print) void labPrint(int,const char*);
   PINLAB(screen) void screen(int,int,int,int);
+  PINLAB(oledRect) void oledRect(int x,int y,int w,int h,int color);
   PINLAB(device) int device(int,int);
   PINLAB(microphone) int inmp441Read(int sck,int ws,int sd,bool right=false);
   PINLAB(tftDraw) void tftDraw(int op,int x,int y,int a,int b,int color);
@@ -66,7 +76,11 @@ struct Printer {
     vsnprintf(s,sizeof s,fmt,args); __builtin_va_end(args); print(s);
   }
 };
-inline Printer Serial;
+struct SerialPort : Printer {
+  int available(){ return serialInput(false); }
+  int read(){ return serialInput(true); }
+};
+inline SerialPort Serial;
 struct TwoWire {
   bool secondary=false;
   uint8_t address=0,tx[34]={},rx[32]={};
@@ -121,7 +135,7 @@ struct ArduinoLEDMatrix {
 constexpr int SSD1306_SWITCHCAPVCC=2, SSD1306_WHITE=1, WHITE=1, BLACK=0, SSD1306_BLACK=0;
 struct Adafruit_SSD1306 : Printer {
   bool secondary;
-  Adafruit_SSD1306(int,int,TwoWire* wire,int=-1):secondary(wire && wire->secondary){ channel=1; }
+  Adafruit_SSD1306(int,int,TwoWire* wire,int=-1,uint32_t=400000,uint32_t=100000):secondary(wire && wire->secondary){ channel=1; }
   bool begin(int=2,int address=0x3c){ return address==0x3c && device(1,secondary); }
   void clearDisplay(){ screen(0,0,0,0); }
   void setCursor(int x,int y){ screen(1,x,y,0); }
@@ -129,6 +143,20 @@ struct Adafruit_SSD1306 : Printer {
   void setTextColor(int c){ screen(3,c,0,0); }
   void display(){ screen(4,secondary,0,0); }
   void drawPixel(int x,int y,int c){ screen(6,x,y,c); }
+  void fillRect(int x,int y,int w,int h,int c){
+    if(w>0 && h>0) oledRect(x,y,w,h,c);
+  }
+  void drawCircle(int x,int y,int radius,int color){
+    for(int a=radius,b=0,error=1-radius; a>=b; ){
+      drawPixel(x+a,y+b,color); drawPixel(x-a,y+b,color);
+      drawPixel(x+a,y-b,color); drawPixel(x-a,y-b,color);
+      drawPixel(x+b,y+a,color); drawPixel(x-b,y+a,color);
+      drawPixel(x+b,y-a,color); drawPixel(x-b,y-a,color);
+      ++b;
+      if(error<0) error+=2*b+1;
+      else { --a; error+=2*(b-a)+1; }
+    }
+  }
   void drawBitmap(int x,int y,const uint8_t* b,int w,int h,int c){
     for(int j=0;j<h;j++) for(int i=0;i<w;i++)
       if(b[j*((w+7)/8)+i/8] & (128>>(i%8))) drawPixel(x+i,y+j,c);
@@ -177,11 +205,62 @@ struct Adafruit_ST7789 : ColorTFT<240,320,3> {
   }
 };
 struct DateTime {
-  unsigned long t;
-  int hour() const { return t/3600%24; }
-  int minute() const { return t/60%60; }
-  int second() const { return t%60; }
-  unsigned long unixtime() const { return t; }
+  int yr,mo,dayOfMonth,hr,min,sec;
+  static int days(int y,int m){
+    constexpr int lengths[]={0,31,28,31,30,31,30,31,31,30,31,30,31};
+    return lengths[m]+(m==2 && y%4==0);
+  }
+  DateTime(int y,int m,int d,int h=0,int mm=0,int s=0)
+    :yr(y<100 ? y+2000 : y),mo(m),dayOfMonth(d),hr(h),min(mm),sec(s){}
+  DateTime(unsigned long t=946684800UL):DateTime(2000,1,1,t/3600%24,t/60%60,t%60){
+    if(t<946684800UL){ yr=0; return; }
+    int remaining=(t-946684800UL)/86400;
+    while(remaining>=365+(yr%4==0)){ remaining-=365+(yr%4==0); yr++; }
+    while(remaining>=days(yr,mo)){ remaining-=days(yr,mo); mo++; }
+    dayOfMonth=remaining+1;
+  }
+  explicit DateTime(const char* iso):DateTime(2000,0,0){
+    if(sscanf(iso,"%4d-%2d-%2dT%2d:%2d:%2d",&yr,&mo,&dayOfMonth,&hr,&min,&sec)!=6) yr=0;
+  }
+  DateTime(const char* date,const char* time):DateTime(2000,0,0){
+    char monthName[4];
+    if(sscanf(date,"%3s %d %d",monthName,&dayOfMonth,&yr)!=3 ||
+      sscanf(time,"%d:%d:%d",&hr,&min,&sec)!=3) return;
+    const char* names="JanFebMarAprMayJunJulAugSepOctNovDec";
+    const char* match=strstr(names,monthName);
+    if(match) mo=(match-names)/3+1;
+  }
+  bool isValid() const {
+    return yr>=2000 && yr<=2099 && mo>=1 && mo<=12 && dayOfMonth>0 && dayOfMonth<=days(yr,mo)
+      && hr>=0 && hr<24 && min>=0 && min<60 && sec>=0 && sec<60;
+  }
+  int year() const { return yr; }
+  int month() const { return mo; }
+  int day() const { return dayOfMonth; }
+  int hour() const { return hr; }
+  int minute() const { return min; }
+  int second() const { return sec; }
+  unsigned long unixtime() const {
+    if(!isValid()) return 0;
+    unsigned long n=(yr-2000)*365+(yr-1997)/4+dayOfMonth-1;
+    for(int i=1;i<mo;i++) n+=days(yr,i);
+    return 946684800UL+n*86400UL+hr*3600+min*60+sec;
+  }
+  char* toString(char* format) const {
+    for(char* p=format;*p;p++){
+      int v;
+      if(!strncmp(p,"YYYY",4)){ p[0]='2'; p[1]='0'; p+=2; v=yr%100; }
+      else if(!strncmp(p,"YY",2)) v=yr%100;
+      else if(!strncmp(p,"MM",2)) v=mo;
+      else if(!strncmp(p,"DD",2)) v=dayOfMonth;
+      else if(!strncmp(p,"hh",2)) v=hr;
+      else if(!strncmp(p,"mm",2)) v=min;
+      else if(!strncmp(p,"ss",2)) v=sec;
+      else continue;
+      *p++='0'+v/10; *p='0'+v%10;
+    }
+    return format;
+  }
 };
 enum Ds3231SqwPinMode {DS3231_OFF=0,DS3231_SquareWave1Hz=1,DS3231_SquareWave1kHz=1024,
   DS3231_SquareWave4kHz=4096,DS3231_SquareWave8kHz=8192};
@@ -189,6 +268,8 @@ struct RTC_DS3231 {
   bool secondary=false;
   bool begin(TwoWire* bus=&Wire){ secondary=bus->secondary; return device(2,secondary); }
   DateTime now(){ return {(unsigned long)device(3,secondary)}; }
+  void adjust(const DateTime& value){ if(value.isValid()) adjustClock(secondary,value.unixtime()); }
+  bool lostPower(){ return device(8,secondary); }
   void writeSqwPinMode(Ds3231SqwPinMode mode){rtcOutput(secondary,mode,false);}
   void enable32K(){rtcOutput(secondary,1,true);}
   void disable32K(){rtcOutput(secondary,0,true);}

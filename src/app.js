@@ -39,6 +39,7 @@ import { example, part } from './examples.js';
 import { workspace, size } from './canvas.js';
 import { parseHex } from './hex.js';
 import { playback } from './playback.js';
+import { serialQueue } from '../public/serial.js';
 
 const $ = (s) => document.querySelector(s);
 const icons = {
@@ -279,6 +280,7 @@ $('#board').onchange = (e) => {
   }
 };
 function state(text, running) {
+  $('#serialInput').disabled = !session?.worker;
   $('#status').textContent = text;
   $('#status').classList.toggle('live', running);
   $('#run').classList.toggle('active', running);
@@ -426,9 +428,15 @@ async function run(hex) {
     }
     if (session !== active) return;
     const worker = (active.worker = new Worker(hex ? 'avr.js' : 'runner.js', { type: 'module' }));
+    const rx = new Int32Array(new SharedArrayBuffer(4 * 1026));
+    active.queue = serialQueue(rx);
     worker.onmessage = (e) => {
       if (session !== active) return;
-      if (e.data.playback) play(e.data.playback);
+      if (e.data.adjustment) {
+        const [id, offset] = e.data.adjustment;
+        project.parts.find((p) => p.id === id).clockOffset = offset;
+        save();
+      } else if (e.data.playback) play(e.data.playback);
       else frame(e.data);
     };
     worker.onerror = (e) => {
@@ -437,7 +445,7 @@ async function run(hex) {
         report(Error(e.message));
       }
     };
-    worker.postMessage({ inputs, project, wasm, hex });
+    worker.postMessage({ inputs, project, wasm, hex, rx });
     state(hex ? '运行中 · AVR' : '运行中 · Wasm', true);
   } catch (error) {
     if (session === active) {
@@ -448,6 +456,15 @@ async function run(hex) {
 }
 $('#run').onclick = () => (session ? stop() : run());
 $('#clear').onclick = () => (serial.textContent = '');
+$('#serialInput').onkeydown = (e) => {
+  if (e.key !== 'Enter' || e.isComposing || !session?.queue) return;
+  try {
+    session.queue.send(e.target.value);
+    e.target.value = '';
+  } catch (error) {
+    report(error);
+  }
+};
 $('#save').onclick = () => {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([serialize()], { type: 'application/json' }));
@@ -566,6 +583,8 @@ $('#examples').onclick = () => {
   paragraph('替换当前电路和代码，可用撤销恢复。');
   if (project.board === 'unor4wifi')
     action('板载 12×8 LED 点阵', () => replace(example(project.board, 'onboard')));
+  if (project.board === 'esp32s3')
+    action('S3 N16R8 · 音频工作台', () => replace(example(project.board, 's3audio')));
   for (const [k, title] of Object.entries({
     counter: '机械键轴 + OLED 计数器',
     u8g2: 'U8g2 · SSD1306 显示',

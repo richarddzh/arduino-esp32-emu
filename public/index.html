@@ -32,7 +32,8 @@
       <div class="serialbar">
         <i data-icon="terminal"></i>串口监视器
         <div class="grow"></div>
-        <small>115200 baud</small><button id="clear" title="清空串口"><i data-icon="trash"></i></button>
+        <input id="serialInput" aria-label="串口输入" placeholder="回车发送 · 115200 baud" disabled />
+        <button id="clear" title="清空串口"><i data-icon="trash"></i></button>
       </div>
       <pre id="serial" aria-live="polite"></pre>
     </section>

@@ -148,6 +148,47 @@ void loop() {
   }
   delay(50);
 }`;
+  } else if (kind === 's3audio' && board === 'esp32s3') {
+    add('amp', 264, 160, []);
+    add('speaker', 488, -100, []);
+    add('supply5v', -38, 420, []);
+    add('inmp', 944, 42, ['GND3', '3V3', 4, 5, 7, 'GND3']);
+    add('sd', 180, 675, ['GND', '3V3_2', 12, 11, 13, 10]);
+    parts[4].demo = true;
+    add('button', 1180, 756, [14, 'GND2']);
+    wires.push(
+      ['m:4', '1:BCLK'],
+      ['m:5', '1:LRC'],
+      ['m:6', '1:DIN'],
+      ['1:OUT-', '2:−'],
+      ['1:OUT+', '2:+'],
+      ['3:5V', '1:VIN'],
+      ['3:GND', '1:GND'],
+      ['1:GND', 'm:GND'],
+    );
+    code = `#include <Audio.h>
+#include <SD.h>
+Audio audio;
+bool last = HIGH;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(14, INPUT_PULLUP);
+  audio.setPinout(4, 5, 6);
+  audio.setVolume(10);
+  if (!SD.begin(10)) Serial.println("Check TF card");
+}
+
+void loop() {
+  bool key = digitalRead(14);
+  if (last && !key && !audio.connecttoFS(SD, "/"))
+    Serial.println("Check TF card and speaker");
+  last = key;
+  audio.loop();
+  Serial.printf("INMP441: %d\\n", inmp441Read(4, 5, 7, false));
+  delay(40);
+}`;
+    return { board, variant: 'N16R8', position: { x: 785, y: 402 }, parts, wires, code };
   } else if (kind === 'media') {
     add('sd', 462, 55, ['GND2', power, ...boards[board].spi, cs]);
     parts[0].demo = true;

@@ -2,6 +2,7 @@ import { boards, endpoint, hardware, pinRoles, caps, layouts, keyColors } from '
 import { boardArt } from './board.js';
 import { breadboard, componentArt } from './components.js';
 import { labelLayout } from './labels.js';
+import { router } from './routing.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport'),
@@ -33,6 +34,10 @@ export function size(p) {
       return [Math.max(344, 2 * width + 188), 344];
     case 'speaker':
       return [Math.max(194, width + 164), 139];
+    case 'supply5v':
+      return [Math.max(174, width + 116), 104];
+    case 'resistor1k':
+      return [Math.max(212, 2 * width + 148), 48];
     case 'inmp':
       return [Math.max(226, width * 2 + 126), 216];
     case 'inmpV829':
@@ -74,61 +79,9 @@ function place(el, x, y) {
   el.style.top = y + 'px';
 }
 function wireColor(wire, i) {
-  if (wire.some((e) => /^(m:GND|\d+:[TB]-\d)/.test(e))) return '#38475b';
-  if (wire.some((e) => /^m:(VIN|3V3|5V)/.test(e))) return '#dc243a';
+  if (wire.some((e) => /:(GND\d*|[TB]-\d+)$/i.test(e))) return '#38475b';
+  if (wire.some((e) => /:(VCC\d*|VDD|VIN|3V3|5V|[TB]\+\d+)(_2)?$/i.test(e))) return '#dc243a';
   return colors[i % colors.length];
-}
-
-function route(start, end, i) {
-  const [a, b] = start.side === 'hole' || end.p.id === 'm' ? [end, start] : [start, end];
-  const x = a.x + a.p.x,
-    y = a.y + a.p.y,
-    u = b.x + b.p.x,
-    v = b.y + b.p.y;
-  const gap = 22 + (i % 6) * 8;
-  const exit = (point, px, py) => {
-    const [w, h] = size(point.p);
-    if (point.side === 'left') return [point.p.x - gap, py];
-    if (point.side === 'right') return [point.p.x + w + gap, py];
-    if (point.side === 'top') return [px, point.p.y - gap];
-    if (point.side === 'bottom') return [px, point.p.y + h + gap];
-    return [px, py];
-  };
-  if (a.side === 'hole') return `M${x} ${y}Q${(x + u) / 2} ${Math.min(y, v) - 38} ${u} ${v}`;
-  const [sx, sy] = exit(a, x, y),
-    [ex, ey] = exit(b, u, v);
-  const [aw, ah] = size(a.p),
-    [, bh] = size(b.p);
-  const across = a.side === 'left' ? u > x : a.side === 'right' ? u < x : false;
-  const around = a.side === 'top' ? v > y : a.side === 'bottom' ? v < y : false;
-  const entry = b.side === 'left' ? x > u : b.side === 'right' ? x < u : false;
-  const from = `M${x} ${y}L${sx} ${sy}`,
-    to = `L${ex} ${ey}L${u} ${v}`;
-  const below = a.p.y + ah + gap;
-  if (b.side === 'hole') {
-    const track = around ? a.p.x + aw + gap : sx;
-    const bend = a.p.y + ah < b.p.y ? Math.min(b.p.y - 10, below) : sy;
-    const offset = b.y > 100 ? (b.y === 108 ? -11 : 11) : 0;
-    return `${from}H${track}V${bend}H${u + offset}V${v}${to}`;
-  }
-  if (entry) {
-    const bottom = Math.max(b.p.y + bh, a.p.y + ah) + gap;
-    const track = around ? a.p.x + aw + gap : sx;
-    return `${from}H${track}V${bottom}H${ex}${to}`;
-  }
-  if (b.side === 'top' || b.side === 'bottom') {
-    const track = around ? (u > x ? Math.min(a.p.x + aw + gap, b.p.x - 10) : a.p.x - gap) : sx;
-    const bend = across ? (b.side === 'top' ? Math.min(ey, a.p.y - gap) : Math.max(ey, below)) : ey;
-    const lane = b.p.x - gap;
-    if (bend === ey) return `${from}H${track}V${bend}H${ex}${to}`;
-    return `${from}H${track}V${bend}H${lane}V${ey}H${ex}${to}`;
-  }
-  if (across || around) {
-    const track = around ? (u > x ? a.p.x + aw + gap : a.p.x - gap) : sx;
-    return `${from}H${track}V${across ? below : sy}H${ex}${to}`;
-  }
-  const mid = sx + (ex - sx) * (0.28 + (i % 4) * 0.14);
-  return `${from}H${mid}V${ey}${to}`;
 }
 
 export function workspace(get, checkpoint, save, setInput, chooseCard) {
@@ -156,6 +109,20 @@ export function workspace(get, checkpoint, save, setInput, chooseCard) {
       right = Math.max(right, p.x + w + 74);
       bottom = Math.max(bottom, p.y + h + 84);
     }
+    const bounds = $('#wires').getBBox();
+    for (const label of document.querySelectorAll('#parts .label')) {
+      if (label.style.visibility === 'hidden') continue;
+      const x = label.parentElement.offsetLeft + label.offsetLeft;
+      const y = label.parentElement.offsetTop + label.offsetTop;
+      left = Math.min(left, x - 12);
+      top = Math.min(top, y - 12);
+      right = Math.max(right, x + label.offsetWidth + 12);
+      bottom = Math.max(bottom, y + label.offsetHeight + 12);
+    }
+    left = Math.min(left, bounds.x - 12);
+    top = Math.min(top, bounds.y - 12);
+    right = Math.max(right, bounds.x + bounds.width + 12);
+    bottom = Math.max(bottom, bounds.y + bounds.height + 12);
     zoom = Math.min(viewport.clientWidth / (right - left), viewport.clientHeight / (bottom - top), 1.6);
     tx = (viewport.clientWidth - (left + right) * zoom) / 2;
     ty = (viewport.clientHeight - (top + bottom) * zoom) / 2;
@@ -654,6 +621,14 @@ export function workspace(get, checkpoint, save, setInput, chooseCard) {
       input.oninput = () => setInput(p, 1, Number(input.value));
     }
     p.pins.forEach((name, i) => {
+      if (p.model === 'resistor1k') {
+        pin(el, p, endpoint(p, i), name, i ? w - 10 : 10, h / 2, i ? 'right' : 'left');
+        return;
+      }
+      if (p.model === 'supply5v') {
+        pin(el, p, endpoint(p, i), name, w - 14, i ? 28 : 76, 'right');
+        return;
+      }
       if (p.model === 'dfplayer') {
         const left = i < 8;
         pin(
@@ -762,7 +737,8 @@ export function workspace(get, checkpoint, save, setInput, chooseCard) {
     const raw = point.el.dataset.endpoint.split(':')[1];
     const label = point.el.querySelector('span')?.textContent || raw;
     if (point.p.id !== 'm') return `U${point.p.id}.${label}`;
-    if (/^\d+$/.test(raw)) return boards[point.p.board].uno ? `D${raw}` : `IO${raw}`;
+    if (/^\d+$/.test(raw))
+      return boards[point.p.board].uno ? (/^A\d+$/.test(label) ? label : `D${raw}`) : `IO${raw}`;
     return label;
   }
   function annotate(lines) {
@@ -781,28 +757,22 @@ export function workspace(get, checkpoint, save, setInput, chooseCard) {
       };
     });
     const placeTag = labelLayout(parts, lines);
-    for (const { line, wire, i, color, short, full } of lines) {
-      let box, caption;
-      for (const text of [short, `#${i + 1}`]) {
-        const w = Math.ceil(measure.measureText(text).width * 0.8) + 14,
-          h = 22;
-        box = placeTag(line, w, h);
-        caption = text;
-        if (box) break;
-      }
-      if (!box) continue;
+    for (const { line, wire, segments, color, short, full } of lines) {
+      const width = Math.ceil(measure.measureText(short).width * 0.8) + 14;
+      const box = placeTag(segments, width);
       const tag = document.createElementNS(ns, 'g');
       tag.setAttribute('class', 'wire-tag');
-      tag.setAttribute('transform', `translate(${box.x} ${box.y})`);
+      const rotate = box.vertical ? `rotate(-90) translate(${-width} 0)` : '';
+      tag.setAttribute('transform', `translate(${box.x} ${box.y}) scale(${box.scale}) ${rotate}`);
       const rect = document.createElementNS(ns, 'rect');
-      rect.setAttribute('width', box.w);
-      rect.setAttribute('height', box.h);
+      rect.setAttribute('width', width);
+      rect.setAttribute('height', 22);
       rect.setAttribute('rx', 5);
       rect.setAttribute('stroke', color);
       const text = document.createElementNS(ns, 'text');
-      text.setAttribute('x', box.w / 2);
+      text.setAttribute('x', width / 2);
       text.setAttribute('y', 16);
-      text.textContent = caption;
+      text.textContent = short;
       tag.append(rect, text);
       tag.setAttribute('aria-label', full);
       tag.onpointerdown = () => select({ wire, el: line });
@@ -814,6 +784,12 @@ export function workspace(get, checkpoint, save, setInput, chooseCard) {
   function drawWires() {
     $('#wires').replaceChildren();
     const lines = [];
+    const route = router(
+      [boardPart(), ...get().parts].map((p) => {
+        const [w, h] = size(p);
+        return { id: p.id, x: p.x, y: p.y, w, h, holes: p.model === 'breadboard' };
+      }),
+    );
     get().wires.forEach((wire, i) => {
       const [a, b] = wire.map((id) => points.get(id));
       const color = wireColor(wire, i);
@@ -822,7 +798,8 @@ export function workspace(get, checkpoint, save, setInput, chooseCard) {
         pt.el.style.setProperty('--wire', color);
       }
       const line = document.createElementNS(ns, 'path');
-      line.setAttribute('d', route(a, b, i));
+      const { path, segments } = route(a, b, i);
+      line.setAttribute('d', path);
       line.setAttribute('stroke', color);
       line.setAttribute('stroke-width', '3.5');
       line.setAttribute('class', 'wire');
@@ -842,7 +819,7 @@ export function workspace(get, checkpoint, save, setInput, chooseCard) {
         line.classList.remove('traced');
       };
       $('#wires').append(outline, line);
-      lines.push({ line, wire, i, color, short: `${pinName(a)} ↔ ${pinName(b)}`, full });
+      lines.push({ line, wire, segments, color, short: `${pinName(a)} ↔ ${pinName(b)}`, full });
     });
     if (!drag) annotate(lines);
   }
@@ -853,7 +830,7 @@ export function workspace(get, checkpoint, save, setInput, chooseCard) {
     const board = boards[project.board];
     const variant = hardware(project.board, project.variant).variant;
     element(sheet, 'h2', '', `PinLab · ${board.name} ${variant || ''} · 接线表`);
-    element(sheet, 'p', '', '按引脚名称或 # 序号查找连线 · 丝印面视图，非等比例加工图');
+    element(sheet, 'p', '', '按两端引脚名查找连线 · 丝印面视图，非等比例加工图');
     const table = element(sheet, 'table', '');
     const header = table.createTHead().insertRow();
     for (const text of ['序号', '端点一', '端点二']) element(header, 'th', '', text);
@@ -876,11 +853,18 @@ export function workspace(get, checkpoint, save, setInput, chooseCard) {
       label.dataset.ref = label.parentElement.dataset.ref;
       const half = Math.max(w, measure.measureText(`${label.dataset.ref} · ${p.name}`).width + 30) / 2;
       return {
-        left: p.x + w / 2 - half - 76,
+        left: Math.min(p.x + w / 2 - half - 76, p.x + label.offsetLeft - 12),
         top: p.y - 105,
-        right: p.x + w / 2 + half + 76,
+        right: Math.max(p.x + w / 2 + half + 76, p.x + label.offsetLeft + label.offsetWidth + 12),
         bottom: p.y + h + 80,
       };
+    });
+    const bounds = $('#wires').getBBox();
+    boxes.push({
+      left: bounds.x - 10,
+      top: bounds.y - 10,
+      right: bounds.x + bounds.width + 10,
+      bottom: bounds.y + bounds.height + 10,
     });
     const x = Math.min(...boxes.map((r) => r.left)),
       y = Math.min(...boxes.map((r) => r.top));

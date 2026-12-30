@@ -3,13 +3,20 @@ import { colorDisplay } from './tft.js';
 import { clockBus } from './clock.js';
 import { mediaBus } from './media.js';
 import { oledBus } from './oled.js';
+import { serialQueue } from './serial.js';
 
-self.onmessage = async ({ data: { project, wasm, inputs } }) => {
+self.onmessage = async ({ data: { project, wasm, inputs, rx } }) => {
+  const queue = serialQueue(rx);
   const net = circuit(project, inputs);
   const oled = oledBus(net);
   const media = mediaBus(project, net, inputs, (playback) => postMessage({ playback }));
   const writes = new Map();
-  const clock = clockBus(project, net, (id, bytes) => writes.set(id, bytes));
+  const clock = clockBus(
+    project,
+    net,
+    (id, bytes) => writes.set(id, bytes),
+    (id, offset) => postMessage({ adjustment: [id, offset] }),
+  );
   const tft = colorDisplay(net, 'tft');
   const st7789 = colorDisplay(net, 'st7789');
   const canvas = new OffscreenCanvas(128, 64);
@@ -54,8 +61,12 @@ self.onmessage = async ({ data: { project, wasm, inputs } }) => {
     if (end < 0) throw Error('字符串过长或没有结束符');
     return decoder.decode(bytes.subarray(0, end));
   }
+  function advance(c) {
+    return (/[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff01-\uff60]/u.test(c) ? 12 : 6) * size;
+  }
   const lab = {
     ...net,
+    oledWidth: ptr => Array.from(string(ptr)).reduce((width,c)=>width+advance(c),0),
     dfCommand: media.dfCommand,
     tfOpen: (ptr) => media.open(string(ptr)),
     tfRead: media.read,
@@ -66,6 +77,9 @@ self.onmessage = async ({ data: { project, wasm, inputs } }) => {
       return read ? clock.receive(secondary, address, bytes) : clock.transmit(secondary, address, bytes);
     },
     rtcOutput: clock.output,
+    adjustClock: clock.adjust,
+    serialInput: (consume) => (consume ? queue.read() : queue.available()),
+    micros: () => Math.floor((performance.now() - start) * 1000) >>> 0,
     tftDraw: tft.draw,
     st7789Draw: st7789.draw,
     time: () => performance.now() - start,
@@ -87,14 +101,22 @@ self.onmessage = async ({ data: { project, wasm, inputs } }) => {
       }
       ctx.font = `${size * 10}px monospace`;
       for (const c of text) {
-        if (c === '\n' || x + 6 * size > 128) {
+        const width = advance(c);
+        if (c === '\n' || x + width > 128) {
           x = 0;
           y += 10 * size;
         }
         if (c === '\n') continue;
         ctx.fillText(c, x, y);
-        x += 6 * size;
+        x += width;
       }
+    },
+    oledRect(x, y, w, h, color) {
+      if (!color) return ctx.clearRect(x, y, w, h);
+      ctx.save();
+      ctx.fillStyle = '#b9f5ff';
+      ctx.fillRect(x, y, w, h);
+      ctx.restore();
     },
     screen(op, a, b, c) {
       switch (op) {
@@ -134,7 +156,8 @@ self.onmessage = async ({ data: { project, wasm, inputs } }) => {
     device(kind, arg) {
       if (kind === 1) return net.i2c('oled', arg).length > 0;
       if (kind === 2) return net.i2c('rtc', arg).length > 0;
-      if (kind === 3) return net.i2c('rtc', arg).length ? Math.floor(Date.now() / 1000) : 0;
+      if (kind === 3) return clock.now(arg);
+      if (kind === 8) return clock.lostPower(arg);
       if (kind === 4) return media.mount(arg);
       if (kind === 6) return net.i2c('pcf').length > 0;
       if (kind === 7) return net.i2c('pcf').length ? Math.floor(Date.now() / 1000) : 0;

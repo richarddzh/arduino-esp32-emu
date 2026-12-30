@@ -304,6 +304,50 @@ test('wire and module captions stay clear of every wire, including dense layouts
   for (const name of ['机械键轴', 'TF 读卡器', '面包板 + LED', '摇杆与大按键']) {
     await page.click('#examples');
     await page.locator('#content button').filter({ hasText: name }).click();
+    const tags = page.locator('.wire-tag');
+    await expect(tags).toHaveCount(await page.locator('.wire').count());
+    if (name === '面包板 + LED') await expect(tags.first()).toContainText('U1.A12');
+    const misplaced = await tags.evaluateAll((tags) =>
+      tags
+        .filter((tag, index) => {
+          const rect = tag.getBoundingClientRect();
+          if (!tag.textContent.includes(' ↔ ') || !rect.width || !rect.height) return true;
+          const overlap = [...document.querySelectorAll('.part'), ...tags.slice(0, index)].some((el) => {
+            const box = el.getBoundingClientRect();
+            return (
+              rect.left < box.right &&
+              rect.right > box.left &&
+              rect.top < box.bottom &&
+              rect.bottom > box.top
+            );
+          });
+          const line = document.querySelectorAll('.wire')[index];
+          const pts = line
+            .getAttribute('d')
+            .slice(1)
+            .split('L')
+            .map((point) => {
+              const [x, y] = point.split(' ').map(Number);
+              return new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+            });
+          const vertical = rect.height > rect.width;
+          const center = vertical ? (rect.top + rect.bottom) / 2 : (rect.left + rect.right) / 2;
+          return (
+            overlap ||
+            !pts.slice(1).some((point, j) => {
+              const a = pts[j],
+                axis = vertical ? 'y' : 'x';
+              return (
+                (vertical ? a.x === point.x : a.y === point.y) &&
+                center >= Math.min(a[axis], point[axis]) - 1 &&
+                center <= Math.max(a[axis], point[axis]) + 1
+              );
+            })
+          );
+        })
+        .map((tag) => tag.textContent),
+    );
+    expect(misplaced).toEqual([]);
     const collisions = await page.evaluate(() => {
       const boxes = [...document.querySelectorAll('.label,.wire-tag')]
         .filter((el) => getComputedStyle(el).visibility !== 'hidden')
@@ -329,6 +373,50 @@ test('wire and module captions stay clear of every wire, including dense layouts
   await expect(page.locator('#wireInfo')).toContainText('↔');
   await page.click('#wireLabels');
   await expect(tag).toBeHidden();
+});
+test('serial adjustment clears DS3231 lostPower and survives a restart', async ({ page }) => {
+  await page.click('#examples');
+  await page.getByText(/DS3231 蓝板/).click();
+  await page.click('#open');
+  await page.getByText('Arduino 草图').click();
+  await page.setInputFiles('#file', {
+    name: 'clock.ino',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(`#include <RTClib.h>
+RTC_DS3231 rtc;
+void setup(){
+  rtc.begin();
+  if(rtc.lostPower()) Serial.println(F("SET TIME"));
+}
+void loop(){
+  if(Serial.available()>=20){
+    char line[20]={};
+    for(int i=0;i<19;i++) line[i]=Serial.read();
+    Serial.read();
+    DateTime dt(line);
+    if(dt.isValid()) rtc.adjust(dt);
+    else Serial.println("invalid");
+  }
+  if(!rtc.lostPower()){
+    char stamp[]="YYYY-MM-DD hh:mm:ss";
+    Serial.println(rtc.now().toString(stamp));
+  }
+  delay(100);
+}`),
+  });
+  await page.click('#run');
+  await expect(page.locator('#serial')).toContainText('SET TIME', { timeout: 15000 });
+  const input = page.locator('#serialInput');
+  await input.fill('2035-02-29T11:12:13');
+  await input.press('Enter');
+  await expect(page.locator('#serial')).toContainText('invalid');
+  await input.fill('2036-02-29T11:12:13');
+  await input.press('Enter');
+  await expect(page.locator('#serial')).toContainText('2036-02-29 11:12:13');
+  await page.reload();
+  await page.click('#run');
+  await expect(page.locator('#serial')).toContainText('2036-02-29 11:12:');
+  await expect(page.locator('#serial')).not.toContainText('SET TIME');
 });
 test('joystick and button drive the screen through the sketch', async ({ page }) => {
   await page.click('#examples');

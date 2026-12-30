@@ -20,9 +20,11 @@ import {
 import { circuit } from '../public/circuit.js';
 import { oledBus } from '../public/oled.js';
 import { clockBus } from '../public/clock.js';
+import { serialQueue } from '../public/serial.js';
 import { parseHex } from './hex.js';
 
-self.onmessage = ({ data: { project, hex, inputs } }) => {
+self.onmessage = ({ data: { project, hex, inputs, rx } }) => {
+  const queue = serialQueue(rx);
   const cpu = new CPU(parseHex(hex)),
     net = circuit(project, inputs);
   const ports = [portDConfig, portBConfig, portCConfig].map((c) => new AVRIOPort(cpu, c));
@@ -33,7 +35,12 @@ self.onmessage = ({ data: { project, hex, inputs } }) => {
   const twi = new AVRTWI(cpu, twiConfig, 16000000);
   const oled = oledBus(net),
     writes = new Map();
-  const clock = clockBus(project, net, (id, bytes) => writes.set(id, bytes));
+  const clock = clockBus(
+    project,
+    net,
+    (id, bytes) => writes.set(id, bytes),
+    (id, offset) => postMessage({ adjustment: [id, offset] }),
+  );
   let address,
     bytes = [];
   function commit() {
@@ -90,6 +97,7 @@ self.onmessage = ({ data: { project, hex, inputs } }) => {
   let last = -100;
   while (true) {
     sync();
+    if (!uart.rxBusy && queue.available()) uart.writeByte(queue.read());
     const target = cpu.cycles + 16000;
     while (cpu.cycles < target) {
       avrInstruction(cpu);

@@ -1,9 +1,11 @@
 #pragma once
 #include "Arduino.h"
+extern "C" PINLAB(oledWidth) int oledWidth(const char* text);
 
 constexpr int U8G2_R0=0, U8X8_PIN_NONE=255;
 constexpr int u8g2_font_6x10_tf=10, u8g2_font_6x12_tf=12, u8g2_font_ncenB08_tr=10,
-  u8g2_font_ncenB14_tr=18, u8g2_font_unifont_t_chinese2=16, u8g2_font_wqy12_t_gb2312=12;
+  u8g2_font_ncenB14_tr=18, u8g2_font_unifont_t_chinese2=16, u8g2_font_wqy12_t_gb2312=12,
+  u8g2_font_wqy12_t_chinese2=12;
 
 struct U8G2 : Adafruit_SSD1306 {
   int clock,data,height=10,color=1;
@@ -21,8 +23,9 @@ struct U8G2 : Adafruit_SSD1306 {
   void enableUTF8Print(){}
   void setCursor(int x,int y){ Adafruit_SSD1306::setCursor(x,y-height); }
   int drawStr(int x,int y,const char* text){
-    setCursor(x,y); print(text); return strlen(text)*(height>=18 ? 12 : 6);
+    setCursor(x,y); print(text); return oledWidth(text);
   }
+  int getUTF8Width(const char* text){ return oledWidth(text); }
   int drawUTF8(int x,int y,const char* text){ return drawStr(x,y,text); }
   int getDisplayWidth(){ return 128; }
   int getDisplayHeight(){ return 64; }

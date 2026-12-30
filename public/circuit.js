@@ -299,6 +299,8 @@ export const models = {
   matrix: ['LED 点阵 8×8', 'GND VCC DIN'],
   amp: ['MAX98357A', 'GND VIN BCLK LRC DIN GAIN SD OUT- OUT+'],
   speaker: ['扬声器 4Ω', '− +'],
+  supply5v: ['独立 5V 电源', 'GND 5V'],
+  resistor1k: ['1 kΩ 电阻', 'A B'],
   logic: ['数字逻辑', ''],
   pcb: ['KiCad PCB', ''],
 };
@@ -516,6 +518,11 @@ export function validate(project) {
         throw Error('AT24C32 存储内容无效');
     }
     delete p.values;
+    if (
+      p.clockOffset !== undefined &&
+      (!Number.isSafeInteger(p.clockOffset) || Math.abs(p.clockOffset) > 4e12)
+    )
+      throw Error('RTC 校时偏移无效');
     delete p.card;
     if (p.demo !== undefined && typeof p.demo !== 'boolean') throw Error('演示卡状态无效');
     if (
@@ -559,7 +566,10 @@ export function circuit({ board, variant, parts, wires }, inputs) {
   }
   const connected = (a, b) => root(a) === root(b);
   const ground = (a) => connected(a, 'm:GND');
-  const power = (a) => connected(a, 'm:3V3');
+  const supplies = parts.filter((p) => p.model === 'supply5v');
+  const power = (a) =>
+    connected(a, 'm:3V3') ||
+    supplies.some((p) => ground(endpoint(p, 0)) && connected(a, endpoint(p, 1)) && !ground(a));
   const powered = (p) => ground(endpoint(p, 0)) && power(endpoint(p, 1));
   function refresh() {
     const next = Atomics.load(inputs, 0);
@@ -605,6 +615,16 @@ export function circuit({ board, variant, parts, wires }, inputs) {
   const players = parts.filter((p) => p.model === 'dfplayer');
   const busy = new Set();
   const supplied = (p) => power(endpoint(p, 0)) && ground(endpoint(p, 6));
+  function playerRx(input, tx) {
+    return (
+      connected(input, tx) ||
+      parts.some(
+        (p) =>
+          p.model === 'resistor1k' &&
+          [0, 1].some((i) => connected(input, endpoint(p, i)) && connected(tx, endpoint(p, 1 - i))),
+      )
+    );
+  }
   function speaker(neg, pos) {
     return (
       !connected(neg, pos) &&
@@ -706,7 +726,7 @@ export function circuit({ board, variant, parts, wires }, inputs) {
       refresh();
       if (rx === tx || !pins.includes(rx) || !pins.includes(tx) || connected(gpio(rx), gpio(tx))) return;
       return players.find(
-        (p) => supplied(p) && connected(endpoint(p, 1), gpio(tx)) && connected(endpoint(p, 2), gpio(rx)),
+        (p) => supplied(p) && playerRx(endpoint(p, 1), gpio(tx)) && connected(endpoint(p, 2), gpio(rx)),
       )?.id;
     },
     playerKeys(p) {

@@ -13,6 +13,7 @@ const types = {
   'runner.js': 'text/javascript',
   'media.js': 'text/javascript',
   'oled.js': 'text/javascript',
+  'serial.js': 'text/javascript',
   'tft.js': 'text/javascript',
   'clock.js': 'text/javascript',
   'circuit.js': 'text/javascript',

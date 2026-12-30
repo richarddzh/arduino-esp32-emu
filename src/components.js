@@ -122,6 +122,18 @@ export function componentArt(model, w, h) {
         ${[173, 203].map((x) => `<rect x="${x}" y="140" width="19" height="41" fill="url(#metal)"/><rect x="${x}" y="150" width="19" height="21" fill="#c2a26b"/>`).join('')}
         <rect x="173" y="186" width="48" height="18" fill="#1f1e25" stroke="#ddd"/><text x="185" y="199" font-size="12">501</text>
       </g>`;
+  } else if (model === 'resistor1k') {
+    artwork = `<path d="M10 24H${w - 10}" stroke="#606d79" stroke-width="5"/>
+      <g transform="translate(${w / 2 - 60} 0)">
+        <path d="M0 16Q0 4 12 4H27L35 8H85L93 4H108Q120 4 120 16V32Q120 44 108 44H93L85 40H35L27 44H12Q0 44 0 32Z" fill="#ebcf9b" stroke="#82684a" stroke-width="2"/>
+        ${['#753f23', '#151515', '#c72226', '#bb8d2f'].map((c, i) => `<rect x="${[15, 36, 56, 96][i]}" y="${i === 1 || i === 2 ? 8 : 4}" width="10" height="${i === 1 || i === 2 ? 32 : 40}" fill="${c}"/>`).join('')}
+        <path d="M6 15H114" opacity=".33" stroke="white" stroke-width="3"/>
+      </g>`;
+  } else if (model === 'supply5v') {
+    artwork = `<rect x="10" y="10" width="92" height="84" rx="6" fill="#18212b" stroke="#637284"/>
+      <text x="56" y="36" text-anchor="middle" fill="#c1cfde" font-size="15">DC OUT</text>
+      <text x="56" y="73" text-anchor="middle" fill="#93ffce" font-size="31" font-weight="bold">5 V</text>
+      ${[28, 76].map((y, i) => `<circle cx="${w - 14}" cy="${y}" r="12" fill="${i ? '#10161c' : '#db344a'}" stroke="#e1e5ea"/>`).join('')}`;
   } else if (model === 'speaker') {
     artwork = `<rect x="${w - 148}" y="9" width="138" height="121" rx="15" fill="#181d25" stroke="#4f5461" stroke-width="2"/>
       ${[55, 48, 37, 20].map((r, i) => `<circle cx="${w - 79}" cy="70" r="${r}" stroke="#60636c" stroke-width="2" fill="${['#414853', '#22252d', '#383d45', '#151b22'][i]}"/>`).join('')}`;

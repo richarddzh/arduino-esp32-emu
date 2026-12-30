@@ -6,6 +6,20 @@ import { example, part } from '../src/examples.js';
 import { parseHex } from '../src/hex.js';
 import { clockBus } from '../public/clock.js';
 import { mediaBus } from '../public/media.js';
+import { router } from '../src/routing.js';
+
+test('routing stays straight in free space and takes a short detour around an intervening display', () => {
+  const a = { id: 1, x: 0, y: 10, w: 60, h: 60 },
+    b = { id: 2, x: 360, y: 10, w: 60, h: 60 };
+  const from = { p: a, x: 60, y: 30, side: 'right' },
+    to = { p: b, x: 0, y: 30, side: 'left' };
+  assert.equal(router([a, b])(from, to, 0).segments.length, 1);
+  const screen = { id: 3, x: 160, y: 0, w: 120, h: 100 };
+  const { segments } = router([a, screen, b])(from, to, 0);
+  assert.ok(segments.every((s) => s.x + s.w <= 160 || s.x >= 280 || s.y + s.h <= 0 || s.y >= 100));
+  assert.ok(segments.reduce((length, s) => length + s.w + s.h, 0) <= 420);
+  assert.ok(segments.length <= 5);
+});
 
 function setup(project) {
   const inputs = new Int32Array(new SharedArrayBuffer((project.parts.length * 3 + 2) * 4));
@@ -54,6 +68,31 @@ test('DFPlayer requires a card, crossed UART and power; BUSY follows playback in
   project.wires.shift();
   Atomics.add(inputs, 0, 1);
   assert.equal(cmd(0), 0);
+});
+test('S3 audio shares clocks and needs the external supply return', () => {
+  const project = example('esp32s3', 's3audio');
+  const { net, set } = setup(project);
+  assert.deepEqual(net.amplifiers(6, 4, 5), [1]);
+  assert.equal(net.cardId(10), 5);
+  set(11, 1221);
+  assert.equal(net.microphone(4, 5, 7, false), 1221);
+  net.mode(14, 2);
+  assert.equal(net.read(14), 1);
+  set(16, 1);
+  assert.equal(net.read(14), 0);
+  project.wires = project.wires.filter((w) => !w.includes('3:GND'));
+  assert.deepEqual(setup(project).net.amplifiers(6, 4, 5), []);
+});
+test('DFPlayer accepts a series resistor on RX in either direction', () => {
+  const p = example('minima', 'dfplayer');
+  p.parts.push(part('resistor1k', 3, 0, 0));
+  p.wires[1] = ['m:3', '3:A'];
+  p.wires[2] = ['m:2', '1:TX'];
+  assert.equal(setup(p).net.player(2, 3), undefined);
+  p.wires.push(['3:B', '1:RX']);
+  assert.equal(setup(p).net.player(2, 3), 1);
+  p.parts[2].pins.reverse();
+  assert.equal(setup(p).net.player(2, 3), 1);
 });
 test('breadboard columns stop at the trench, rails stay independent, layout survives reload', () => {
   const p = example('esp32', 'breadboard');
@@ -147,6 +186,34 @@ test('DS3231 breakout routes the second header and EEPROM wraps inside 32-byte p
   assert.equal(bus.receive(false, 0x57, pair), 2);
   assert.deepEqual([...pair], [0xab, 0xff]);
   assert.equal(bus.transmit(false, 0x56, new Uint8Array()), 2);
+});
+test('RTC keeps time without VCC and Wire exposes oscillator status and BCD time', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 1, 1) });
+  const p = example('uno', 'ds3231');
+  const bus = () =>
+    clockBus(
+      p,
+      setup(p).net,
+      () => {},
+      (id, offset) => {
+        p.parts[0].clockOffset = offset;
+      },
+    );
+  const rtc = bus();
+  const send = (...bytes) => rtc.transmit(false, 0x68, Uint8Array.from(bytes));
+  assert.equal(rtc.lostPower(false), true);
+  assert.equal(send(0, 0x59, 0x59, 0x23, 1, 0x28, 0x02, 0x36), 0);
+  assert.equal(rtc.lostPower(false), false);
+  const [power] = p.wires.splice(1, 1);
+  assert.equal(bus().now(false), 0);
+  t.mock.timers.tick(2000);
+  p.wires.push(power);
+  const rebooted = bus();
+  assert.equal(rebooted.now(false), Date.UTC(2036, 1, 29, 0, 0, 1) / 1000);
+  const bytes = new Uint8Array(7);
+  rebooted.receive(false, 0x68, bytes);
+  assert.equal(bytes[0], 1);
+  assert.equal(bytes[4], 0x29);
 });
 test('three-pin switch needs power and supports both output polarities', () => {
   for (const activeLow of [false, true]) {

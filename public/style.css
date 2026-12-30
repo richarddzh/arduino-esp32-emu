@@ -218,6 +218,16 @@ small {
   font-size: 13px;
   border-top: 1px solid #303b4c;
 }
+#serialInput {
+  width: 50%;
+  min-width: 0;
+  background: #10192a;
+  border: 1px solid #42536a;
+  border-radius: 4px;
+  padding: 5px;
+  color: white;
+  font: 12px monospace;
+}
 .serialbar button:hover {
   background: #303e55;
 }
@@ -687,6 +697,7 @@ footer:has(#wireInfo:not(:empty)) {
 .mcu,
 .key,
 .button,
+.resistor1k,
 .led {
   background: transparent;
   box-shadow: none;
@@ -1136,6 +1147,12 @@ footer:has(#wireInfo:not(:empty)) {
 .speaker {
   background: #292e38;
 }
+.supply5v {
+  background: #35495e;
+}
+.supply5v .pin {
+  border-radius: 50%;
+}
 .stick,
 .matrix {
   background: #151c21;
@@ -1457,6 +1474,7 @@ h2 {
     box-shadow: none;
   }
   .part.mcu,
+  .part.resistor1k,
   .part.led,
   .part.key,
   .part.button {
