@@ -13,7 +13,8 @@ struct EspClass {
   const char* getChipModel() const { return PINLAB_CHIP; }
   uint32_t getFlashChipSize() const { return PINLAB_FLASH << 20; }
   uint32_t getPsramSize() const { return PINLAB_PSRAM << 20; }
-} ESP;
+};
+inline EspClass ESP;
 inline bool psramFound(){ return PINLAB_PSRAM != 0; }
 #endif
 #define PROGMEM
@@ -31,6 +32,10 @@ extern "C" {
   PINLAB(wait) void delay(unsigned long);
   PINLAB(time) unsigned long millis();
   PINLAB(sound) void sound(int,int,int);
+  PINLAB(tfOpen) int tfOpen(const char*);
+  PINLAB(tfRead) int tfRead(int,int);
+  PINLAB(dfCommand) int dfCommand(int,int,int,int);
+  PINLAB(audioFile) int audioFile(int,int,int,const char*,int);
   PINLAB(print) void labPrint(int,const char*);
   PINLAB(screen) void screen(int,int,int,int);
   PINLAB(device) int device(int,int);
@@ -60,7 +65,8 @@ struct Printer {
     char s[512]; __builtin_va_list args; __builtin_va_start(args,fmt);
     vsnprintf(s,sizeof s,fmt,args); __builtin_va_end(args); print(s);
   }
-} Serial;
+};
+inline Printer Serial;
 struct TwoWire {
   bool secondary=false;
   uint8_t address=0,tx[34]={},rx[32]={};
@@ -85,9 +91,10 @@ struct TwoWire {
   }
   int available() const { return received-cursor; }
   int read(){ return available()?rx[cursor++]:-1; }
-} Wire;
+};
+inline TwoWire Wire;
 #ifdef ARDUINO_UNOWIFIR4
-TwoWire Wire1{true};
+inline TwoWire Wire1{true};
 struct ArduinoLEDMatrix {
   bool begin(){ clear(); return true; }
   void clear(){ for(int row=0;row<8;row++) screen(8,row,0,0); }
@@ -192,17 +199,75 @@ struct RTC_PCF8563 {
 };
 constexpr int FILE_READ=0;
 struct File {
-  const char* data;
-  operator bool() const { return data!=nullptr; }
-  int available() const { return data ? strlen(data) : 0; }
-  int read(){ return available() ? (unsigned char)*data++ : -1; }
-  void close(){ data=nullptr; }
+  int id=0, length=0, cursor=0;
+  operator bool() const { return id!=0; }
+  int size() const { return length; }
+  int available() const { return length-cursor; }
+  int read(){ return available() ? tfRead(id,cursor++) : -1; }
+  void close(){ id=length=cursor=0; }
 };
 struct Card {
   bool begin(int cs=SS){ return device(4,cs); }
-  bool exists(const char* path){ return device(5,0) && !strcmp(path,"/demo.txt"); }
+  bool exists(const char* path){ return tfOpen(path)!=0; }
   File open(const char* path,int mode=FILE_READ){
-    return {mode==FILE_READ && exists(path) ? "Hello from PinLab TF!\n" : nullptr};
+    int id=mode==FILE_READ ? tfOpen(path) : 0;
+    return {id,id ? tfRead(id,-1) : 0};
   }
-} SD;
+};
+inline Card SD;
+struct Audio {
+  int bclk=-1,lrc=-1,din=-1,volume=10;
+  void setPinout(int b,int l,int d){ bclk=b; lrc=l; din=d; }
+  void setVolume(int v){ volume=v<0 ? 0 : v>21 ? 21 : v; audioFile(bclk,lrc,din,nullptr,volume); }
+  bool connecttoFS(Card&,const char* path){ return audioFile(bclk,lrc,din,path,volume); }
+  void stopSong(){ audioFile(bclk,lrc,din,nullptr,-1); }
+  void loop(){}
+};
+constexpr int SERIAL_8N1=0;
+struct SoftwareSerial {
+  int rx,tx,baud=0;
+  SoftwareSerial(int r,int t):rx(r),tx(t){}
+  void begin(int speed){ baud=speed; }
+};
+struct HardwareSerial : SoftwareSerial {
+  HardwareSerial(int port):SoftwareSerial(port==2 ? 16 : 0,port==2 ? 17 : 1){}
+  void begin(int speed,int config=SERIAL_8N1,int r=-1,int t=-1){
+    baud=speed;
+    if(r>=0) rx=r;
+    if(t>=0) tx=t;
+  }
+};
+inline HardwareSerial Serial1(1),Serial2(2);
+constexpr int DFPlayerPlayFinished=5, DFPlayerError=6, DFPLAYER_DEVICE_SD=2;
+struct DFRobotDFPlayerMini {
+  int rx=-1,tx=-1,event=0;
+  int command(int op,int arg=0){ return dfCommand(rx,tx,op,arg); }
+  bool begin(SoftwareSerial& port,bool ack=true,bool reset=true){
+    rx=port.baud==9600 ? port.rx : -1; tx=port.tx;
+    return command(0);
+  }
+  void play(int n){ command(3,n); }
+  void next(){ command(1); }
+  void previous(){ command(2); }
+  void volume(int n){ command(6,n); }
+  void volumeUp(){ command(4); }
+  void volumeDown(){ command(5); }
+  void start(){ command(13); }
+  void pause(){ command(14); }
+  void stop(){ command(22); }
+  void loop(int n){ command(8,n); }
+  void enableLoop(){ command(25,1); }
+  void disableLoop(){ command(25,0); }
+  void enableLoopAll(){ command(17,1); }
+  void disableLoopAll(){ command(17,0); }
+  void playFolder(int folder,int n){ command(15,folder*256+n); }
+  void playMp3Folder(int n){ command(18,n); }
+  int readVolume(){ return command(67); }
+  int readState(){ return command(66); }
+  int readFileCounts(int device=DFPLAYER_DEVICE_SD){ return command(72); }
+  int readCurrentFileNumber(int device=DFPLAYER_DEVICE_SD){ return command(76); }
+  bool available(){ event=command(100); return event!=0; }
+  int readType(){ return event<0 ? DFPlayerError : DFPlayerPlayFinished; }
+  int read(){ return event<0 ? -event : event; }
+};
 inline void matrixRow(int pin,int row,byte bits){ screen(7,pin,row,bits); }

@@ -5,6 +5,7 @@ import { circuit, definition, parsePCB, validate, pinRoles } from '../public/cir
 import { example, part } from '../src/examples.js';
 import { parseHex } from '../src/hex.js';
 import { clockBus } from '../public/clock.js';
+import { mediaBus } from '../public/media.js';
 
 function setup(project) {
   const inputs = new Int32Array(new SharedArrayBuffer((project.parts.length * 3 + 2) * 4));
@@ -15,6 +16,45 @@ function setup(project) {
   }
   return { net, set };
 }
+test('DFPlayer requires a card, crossed UART and power; BUSY follows playback independently of speaker', () => {
+  const project = example('esp32', 'dfplayer');
+  const inputs = new Int32Array(new SharedArrayBuffer(32));
+  const events = [];
+  const net = circuit(validate(project), inputs);
+  const bus = mediaBus(project, net, inputs, (e) => events.push(e));
+  const cmd = (op, arg) => bus.dfCommand(16, 17, op, arg);
+  assert.equal(bus.dfCommand(17, 16, 0), 0);
+  assert.equal(cmd(0), 1);
+  assert.equal(net.read(4), 1);
+  cmd(6, 40);
+  assert.equal(cmd(67), 30);
+  cmd(18, 3);
+  assert.equal(events.at(-1).file.name, '0003.wav');
+  assert.equal(events.at(-1).audible, true);
+  assert.equal(net.read(4), 0);
+  cmd(14);
+  assert.equal(net.read(4), 1);
+  cmd(13);
+  assert.equal(net.read(4), 0);
+  Atomics.store(inputs, 1, events.at(-1).token);
+  assert.equal(cmd(100), 3);
+  assert.equal(net.read(4), 1);
+  project.wires.pop();
+  project.wires.push(['m:5', '1:IO2']);
+  Atomics.add(inputs, 0, 1);
+  net.write(5, 0);
+  bus.poll();
+  net.write(5, 1);
+  bus.poll();
+  assert.equal(cmd(76), 4);
+  assert.equal(events.at(-1).audible, false);
+  assert.equal(net.read(4), 0);
+  project.parts[0].demo = false;
+  assert.equal(mediaBus(project, net, inputs, () => {}).dfCommand(16, 17, 0), 0);
+  project.wires.shift();
+  Atomics.add(inputs, 0, 1);
+  assert.equal(cmd(0), 0);
+});
 test('breadboard columns stop at the trench, rails stay independent, layout survives reload', () => {
   const p = example('esp32', 'breadboard');
   const bb = p.parts[0];

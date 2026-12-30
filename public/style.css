@@ -164,6 +164,31 @@ main {
   color: #69baff;
   font-size: 12px;
 }
+#libraries {
+  color: #b8d8ff;
+  background: #243754;
+  margin-left: 8px;
+  padding: 5px 8px;
+}
+#backend {
+  margin-left: 4px;
+  color: #183258;
+  background: #e1ebfa;
+  padding: 4px;
+}
+.filebar:has(#backend:not([hidden])) span {
+  padding: 0 8px;
+}
+@media (max-width: 1100px) {
+  .filebar:has(#backend:not([hidden])) small {
+    display: none;
+  }
+}
+#content .lib-name {
+  padding: 10px;
+  border: 1px solid #bdcce0;
+  border-radius: 6px;
+}
 small {
   font-size: 12px;
   color: #9baac0;
@@ -992,6 +1017,105 @@ footer:has(#wireInfo:not(:empty)) {
 .amp {
   background: linear-gradient(120deg, #632760, #461846);
   border-radius: 16px;
+}
+.dfplayer {
+  background: #121418;
+}
+.dfplayer .pin {
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px #d6bb76;
+}
+.tf-slot,
+.track {
+  left: 50%;
+  transform: translateX(-50%);
+  top: 180px;
+  display: block;
+  width: 122px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
+  padding: 6px 4px;
+}
+.track {
+  top: 119px;
+  background: #16232e;
+  color: #93ffce;
+  font: bold 15px monospace;
+}
+.sd .tf-slot {
+  left: 69px;
+  top: 44px;
+}
+.tf-slot {
+  height: 104px;
+  color: #17304a;
+  background: #edf3fa;
+  border: 2px dashed #536d82;
+}
+.tf-slot.inserted {
+  color: white;
+  border: 2px solid #253440;
+  background: #344655;
+}
+.tf-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 650;
+}
+.tf-shape {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 86px;
+  height: 63px;
+  margin: 0 auto 4px;
+  color: white;
+  font: bold 14px monospace;
+  background: linear-gradient(90deg, #101011 8%, #595959 9%, #171717 11%);
+  border-radius: 6px;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% 88%,
+    68% 88%,
+    57% 100%,
+    47% 100%,
+    47% 94%,
+    40% 94%,
+    35% 100%,
+    0 100%
+  );
+}
+.tf-slot:not(.inserted) .tf-shape {
+  opacity: 0.56;
+}
+.tf-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.tf-row .tf-shape {
+  margin: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tf-slot.inserted .tf-shape {
+    animation: insert-card 0.32s ease-out;
+  }
+  .sd .tf-slot {
+    --entry: translateX(-70px);
+  }
+  @keyframes insert-card {
+    from {
+      transform: var(--entry, translateY(65px));
+    }
+    to {
+      transform: translate(0);
+    }
+  }
 }
 .amp .pin {
   border-radius: 50%;

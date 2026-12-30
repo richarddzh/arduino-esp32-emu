@@ -39,6 +39,7 @@ macOS / Linux 将 `npm.cmd` 换成 `npm`。打开 **[http://127.0.0.1:4173](http
 |`codemirror`、`@codemirror/lang-cpp`、`@codemirror/theme-one-dark`|`6.0.2`、`6.0.3`、`6.1.3`|浏览器编辑器、C++ 语法、主题；不负责执行代码|
 |`lucide`|`0.562.0`|工具栏 SVG 图标，随 UI 打包|
 |`avr8js`|`0.21.2`|浏览器中的 Uno R3 指令级执行器，仅 HEX 路径使用|
+|`@audio/decode-wma`|`1.4.0`|浏览器内解码 WMA，使用 [LGPL-2.1-or-later 解码器](https://github.com/audiojs/decode/tree/master/packages/decode-wma)；MP3、WAV 使用 Web Audio|
 |`@playwright/test`|`1.66.1`|开发依赖，浏览器自动化；浏览器程序另装，Windows 默认使用已安装的 Edge|
 |`prettier`|`3.10.3`|开发依赖，仅格式化源码；单元测试使用 Node 内置 `node:test`|
 
@@ -78,14 +79,22 @@ npm.cmd run build
 
 |执行方式|实际执行|边界|
 |---|---|---|
-|**运行仿真** · 全部板卡|Clang 将单文件 C++17 草图编译为 WebAssembly，调用 [Arduino.h](Arduino.h) 定义的接口|API 级模型，不执行 AVR、RA4M1、Xtensa 或 RISC-V 指令。无 Arduino 自动原型生成、任意第三方库、Wi-Fi、蓝牙、FreeRTOS、寄存器或 ESP32 `.bin` 支持。`int` 为 32 位|
-|**导入 → 运行 Uno 固件**|AVR8js 执行 ATmega328P Intel HEX，16 MHz 目标节拍，端口、定时器、ADC 和 UART 接入画布|实际速度取决于电脑；不是电气仿真。高层 OLED、RTC、TF、功放和点阵接口不注入固件。停止后需重新导入 HEX|
+|**Wasm** · 全部板卡|Clang 编译 C++17 草图和选中的库源码，调用 [Arduino.h](Arduino.h) 定义的接口|不执行原生指令，无 Arduino 自动原型生成、Wi-Fi、蓝牙、FreeRTOS、硬件寄存器或 ESP32 `.bin` 支持。`int` 为 32 位|
+|**AVR 固件** · Uno R3|Arduino CLI 编译草图，或直接导入 HEX；AVR8js 执行 ATmega328P 指令，端口、定时器、ADC、UART、TWI 接入画布|目标 16 MHz，实际速度取决于电脑。支持 SSD1306、RTC 和 EEPROM 的部分 I²C 操作，不注入 Wasm 的 TF、DFPlayer、功放和点阵接口|
 
 草图支持 `setup/loop`、`pinMode`、数字读写、上拉、`analogRead/Write`、`delay/millis`、`map`、`Serial.print/println/printf` 等。模型不校验真实电压、限流、电流、输入专用脚或所有引脚复用，**不可把仿真接线直接当作实物接线依据**。
 
+### 安装和使用 Arduino 库
+
+**库管理**使用本机 [Arduino CLI](https://arduino.github.io/arduino-cli/latest/installation/)，需要 `arduino-cli` 在启动服务的 PATH 中。首次使用可执行 `arduino-cli lib update-index`。输入完整库名（如 `U8g2`、`ArduinoJson`），点击「安装到本机」。库及依赖会安装到 Arduino 用户库目录，不覆盖已有库。导入工程不会自动安装。
+
+- **Wasm**：勾选工程所需的可移植库及依赖，在代码里 `#include` 对应头文件。支持头文件和独立 C/C++ 源文件，最多 64 个库、32 MiB 源码。工程保存库名，不打包库文件。依赖特定架构、系统调用或未实现 Arduino API 的库可能不能运行。
+- **Uno R3 → AVR 固件**：选择此引擎，再点「运行仿真」。Arduino CLI 根据 `#include` 选择原版库和 AVR 核心，执行编译生成的 HEX，不使用 Wasm 兼容头。只编译可信草图和库。
+- **示例 → U8g2 · SSD1306 显示**：Wasm 无需安装库，提供 [128×64 I²C 常用接口](U8g2lib.h)，字体由浏览器近似绘制。要使用真实字库和绘图代码，先安装 `U8g2` 和 `arduino:avr`，切到 Uno R3 的 AVR 固件模式。OLED 接 A4/SDA、A5/SCL，地址 `0x3C`；仿真根据总线命令和显存数据绘制。
+
 ### 真实 Uno 固件
 
-已有 HEX 可直接导入。**仅生成真实 Uno R3 固件**需要另装 [Arduino CLI](https://arduino.github.io/arduino-cli/latest/installation/) 和 `arduino:avr` 核心。前两条命令需联网获取索引、AVR 编译器和板卡包，安装后可跳过：
+已有 HEX 可直接导入。用编辑器生成真实 Uno R3 固件需要 Arduino CLI 和 `arduino:avr` 核心。前两条命令需联网获取索引、AVR 编译器和板卡包，安装后可跳过：
 
 ```powershell
 arduino-cli core update-index
@@ -114,10 +123,17 @@ arduino-cli compile --fqbn arduino:avr:uno --output-dir "$env:TEMP\pinlab-uno" .
 |`rtc` / `pcf`|GND VCC SCL SDA，PCF 另有 INT CLK|`RTC_DS3231` / `RTC_PCF8563` 的 `begin/now`，宿主 UTC 时间；INT、CLK 仅展示连接点|
 |`ds3231`|六针主排：32K SQW SCL SDA VCC GND；四针扩展：SCL SDA VCC GND|可翻面的 DS3231 蓝板，带 AT24C32 4 KiB EEPROM；两端同名引脚相通|
 |`matrix`|GND VCC DIN|`matrixRow(pin, row, bits)` 写 8×8 点阵的第 0–7 行，是 PinLab 扩展|
-|`sd`|GND VCC SCK MOSI MISO CS|`SD.begin/exists/open`，只读虚拟 `/demo.txt`，不访问本地磁盘，不实现 FAT|
+|`sd`|GND VCC SCK MOSI MISO CS|插卡后用 `SD.begin/exists/open` 只读访问卡内文件，支持 `File.size/available/read/close`，不模拟 FAT|
+|`dfplayer`|VCC RX TX DAC_R DAC_L SPK2 GND SPK1 IO1 GND2 IO2 ADKEY1 ADKEY2 USB+ USB− BUSY|[DFRobot DFR0299](https://wiki.dfrobot.com.cn/_SKU_DFR0299_DFPlayer_Mini%E6%A8%A1%E5%9D%97)；双地相通，BUSY 播放时低、暂停或停止时高；DAC、USB 仅展示|
 |`amp` / `speaker`|GND VIN BCLK LRC DIN GAIN SD OUT− OUT+ / − +|MAX98357A 的 OUT−、OUT+ 分别接扬声器 −、+，SD 接地静音，GAIN 仅展示；用 `tone(数据脚, Hz, 毫秒)`、`noTone` 驱动 Web Audio，不解码 I²S|
 |`logic`|GND VCC 输入… 输出|1–8 输入单输出组合逻辑，按真值表计算，不支持反馈环|
 |`pcb`|连接器焊盘|同一网络内的焊盘导通|
+
+**TF 卡盒（Wasm）**：从「添加元件 → TF 卡盒」或点击模块上的卡槽，选择「从本地文件夹创建 TF 卡」，再点击卡片下的「插入 U…」。可以先制卡再加模块。点击卡槽可弹出、换卡，插拔会停止仿真。卡盒在本次页面内可复用；刷新后需重新制卡。只选择愿意让草图读取的文件夹，包含子目录；内容不上传、不写回、不导出。示例预装演示卡（`/demo.txt` 和五首合成 WAV），新加模块默认空槽。
+
+**DFPlayer Mini**：打开「示例 → DFPlayer Mini · TF 卡与扬声器」。主控 TX 接模块 RX，RX 接 TX，9600 波特；扬声器接 SPK1 和 SPK2。`SoftwareSerial` / `HardwareSerial` 在这里用于 `DFRobotDFPlayerMini` 的高层接口，不是通用 UART 字节仿真。支持 `play/next/previous/start/pause/stop`、0–30 音量、循环、查询与结束事件。曲目按相对路径自然排序，从 1 编号；`playFolder(1,2)` 匹配 `/01/002…`，`playMp3Folder(1)` 匹配 `/mp3/0001…`。IO1/IO2 短按接地切换上/下一曲，长按调音量；ADKEY1/2 接地触发第 1/5 曲，长按重复。
+
+**MAX98357A**：在 ESP32 上运行「TF 读卡器 + 麦克风 + MAX98357A」。`Audio.h` 的 `setPinout(BCLK,LRC,DIN)`、`setVolume(0…21)`、`connecttoFS(SD,"/music.wav")`、`stopSong()` 直接控制音频；`"/"` 是 PinLab 的首曲快捷路径。两种播放器均解码实际 MP3、WAV、WMA 文件，连接扬声器才出声。单曲整体解码到内存，超大文件或不支持的编码可能无法播放。
 
 **双轴摇杆**：右侧从上到下为 G−、V+、X、Y、K，对应 GND、VCC、VRX、VRY、SW。用鼠标或手指直接拖动黑色摇杆帽，沿任意方向同时控制两轴，松开弹回中心。单击或按空格触发 K，也可以组合方向键斜推。电源指示灯依接线点亮。K 接地有效，示例使用输入上拉。
 
@@ -138,6 +154,8 @@ arduino-cli compile --fqbn arduino:avr:uno --output-dir "$env:TEMP\pinlab-uno" .
 **青轴键盘模块**：从「添加元件 → 青轴键盘模块」选择布局、帽色和触点。键位按从左到右、从上到下编号。仿真默认 X1 为 `AB`，X2 为 `AB/CD`，X3 为 `AC/BC/DE`，X4 为 `AC/BC/DF/EF`，2×2 为 `AC/AD/BC/BD`。这是可编辑的无源开关模型，不是对商品内部线路的确认；接实物前请核实端子定义。打开「示例 → 青轴 X2 · 加减计数器」体验两键输入。
 
 ## 开发与验收
+
+本机已安装 Arduino CLI 时可选运行集成用例：`PINLAB_AVR=1` 需要 `arduino:avr` 和 U8g2；`PINLAB_ARDUINOJSON=1` 需要 ArduinoJson 7。设置环境变量后运行 `npm run test:e2e`。
 
 从 [架构、开源调研与里程碑](docs/design.md) 开始。`compiler.js` 和 `Arduino.h` 定义编译边界；`public/circuit.js` 是共享网络模型；`public/runner.js` 与 `src/avr.js` 是两条执行路径；`src/canvas.js` 负责交互。修改 `src` 后运行 `npm run build` 并刷新，修改编译服务或头文件后重启服务。
 

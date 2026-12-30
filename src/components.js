@@ -101,6 +101,15 @@ export function componentArt(model, w, h) {
       <rect x="${w - 101}" y="3" width="98" height="96" rx="10" fill="${key ? '#b5bfc8' : 'url(#metal)'}" stroke="#49545f" stroke-width="4"/>
       <rect x="${w - 90}" y="13" width="76" height="76" rx="9" fill="${key ? '#363f49' : '#262b30'}"/>
       ${[w - 92, w - 12].flatMap((x) => [13, 88].map((y) => `<circle cx="${x}" cy="${y}" r="4" fill="#3b4550"/>`)).join('')}`;
+  } else if (model === 'dfplayer') {
+    artwork = `<g transform="translate(${w / 2 - 65} 0)" fill="white" text-anchor="middle">
+      <path d="M44 0a21 18 0 0 0 42 0" fill="#edf2fa"/>
+      ${[8, 22, 36, 94, 108, 122].map((x) => `<rect x="${x - 4}" y="20" width="8" height="20" fill="url(#metal)"/><rect x="${x - 4}" y="24" width="8" height="12" fill="#987147"/>`).join('')}
+      <text x="65" y="69" font-size="18" font-weight="600">DFPlayer Mini</text>
+      <path d="M9 86H121V302H9Z" fill="#202329" stroke="#999"/>
+      <path d="M2 96H128V270H118V291H12V270H2Z" fill="url(#metal)" stroke="#666"/>
+      <path d="M15 117V163M115 117V163M18 275H112" stroke="#42454a" stroke-width="5"/>
+      <text x="65" y="325" font-size="15" letter-spacing="2">DFR0299</text></g>`;
   } else if (model === 'amp') {
     artwork = `<g transform="translate(${w / 2 - 127} 0)" fill="white" font-family="monospace">
         ${[32, 222].map((x) => `<circle cx="${x}" cy="31" r="22" fill="#f2f5fa" stroke="#bc955b" stroke-width="4"/>`).join('')}

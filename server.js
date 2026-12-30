@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
-import { hardware } from './public/circuit.js';
+import { hardware, validLibraries } from './public/circuit.js';
+import { manageLibraries, compileUno } from './libraries.js';
 
 const port = Number(process.env.PORT || 4173);
 const address = `127.0.0.1:${port}`;
@@ -10,6 +11,8 @@ const types = {
   'style.css': 'text/css',
   'app.js': 'text/javascript',
   'runner.js': 'text/javascript',
+  'media.js': 'text/javascript',
+  'oled.js': 'text/javascript',
   'tft.js': 'text/javascript',
   'clock.js': 'text/javascript',
   'circuit.js': 'text/javascript',
@@ -54,7 +57,7 @@ createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': type }).end(body);
   if (req.headers.host !== address) return send(403, 'Use http://' + address);
   try {
-    if (req.url === '/compile' && req.method === 'POST') {
+    if (['/compile', '/libraries', '/uno'].includes(req.url) && req.method === 'POST') {
       if (
         req.headers.origin !== `http://${address}` ||
         req.headers['content-type'] !== 'application/json'
@@ -68,13 +71,29 @@ createServer(async (req, res) => {
       }
       if (busy) return send(503, '编译器正忙，请稍后重试');
       const input = JSON.parse(body);
+      if (req.url === '/libraries') {
+        const list = await manageLibraries(input.name);
+        return send(200, JSON.stringify(list), 'application/json');
+      }
       if (typeof input?.code !== 'string') return send(400, '无效的草图或开发板');
+      if (!validLibraries(input.libraries)) return send(400, '无效的库清单');
       try {
         hardware(input.board, input.variant);
       } catch (error) {
         return send(400, error.message);
       }
-      if (cache?.body !== body) {
+      if (req.url === '/uno') {
+        if (input.board !== 'uno') return send(400, 'AVR 固件仅支持 Uno R3');
+        busy = true;
+        const controller = new AbortController();
+        res.on('close', () => controller.abort());
+        try {
+          return send(200, await compileUno(input.code, controller.signal));
+        } finally {
+          busy = false;
+        }
+      }
+      if (input.libraries?.length || cache?.body !== body) {
         const result = await build(input);
         if (result.error) return send(422, result.error);
         cache = { body, wasm: result.wasm };

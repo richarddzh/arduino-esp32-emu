@@ -38,6 +38,7 @@ import {
 import { example, part } from './examples.js';
 import { workspace, size } from './canvas.js';
 import { parseHex } from './hex.js';
+import { playback } from './playback.js';
 
 const $ = (s) => document.querySelector(s);
 const icons = {
@@ -83,7 +84,10 @@ function report(error) {
 }
 function load(data) {
   if (data.version !== 1) throw Error('不支持的工程版本');
-  return validate(data);
+  const loaded = validate(data);
+  // Older readers always had a virtual demo.txt.
+  for (const p of loaded.parts) if (p.model === 'sd' && p.demo === undefined) p.demo = true;
+  return loaded;
 }
 try {
   const stored = localStorage.getItem(key);
@@ -93,7 +97,7 @@ try {
 }
 function serialize() {
   return JSON.stringify(
-    { ...project, version: 1, parts: project.parts.map(({ values, ...p }) => p) },
+    { ...project, version: 1, parts: project.parts.map(({ values, card, ...p }) => p) },
     null,
     2,
   );
@@ -144,7 +148,8 @@ function setInput(p, slot, ...values) {
     Atomics.add(session.inputs, 0, 1);
   }
 }
-const canvas = workspace(() => project, checkpoint, save, setInput);
+const cards = [];
+const canvas = workspace(() => project, checkpoint, save, setInput, chooseCard);
 const background = $('#background');
 const backgroundKey = 'pinlab.background';
 try {
@@ -174,6 +179,7 @@ $('#wireLabels').onclick = () => {
 for (const [id, board] of Object.entries(boards)) $('#board').add(new Option(board.name, id));
 function show() {
   $('#board').value = project.board;
+  $('#backend').hidden = project.board !== 'uno';
   const selector = $('#variant'),
     variants = boards[project.board].variants;
   selector.hidden = !variants;
@@ -190,6 +196,7 @@ function show() {
   canvas.fit();
 }
 show();
+$('#backend').onchange = () => stop('已切换仿真引擎');
 $('#variant').onchange = (e) => {
   const variant = e.target.value;
   const { reserved } = hardware(project.board, variant);
@@ -227,11 +234,13 @@ $('#board').onchange = (e) => {
     !project.position &&
     [
       'counter',
+      'u8g2',
       'blink',
       'breadboard',
       'analog',
       'clock',
       'media',
+      'dfplayer',
       'memory',
       'inmp',
       'tft',
@@ -283,6 +292,7 @@ function stop(reason = '已停止') {
   voices.clear();
   audio?.close();
   audio = null;
+  document.querySelectorAll('.track').forEach((el) => (el.textContent = 'DFR0299'));
   state(reason, false);
   lights({});
   $('#signals').textContent = '运行后显示 GPIO 信号';
@@ -384,7 +394,7 @@ async function run(hex) {
   session = active;
   try {
     if (!crossOriginIsolated) throw Error('需要跨源隔离，请用本地服务打开页面');
-    if (project.parts.some((p) => p.model === 'amp')) audio = new AudioContext();
+    if (project.parts.some((p) => ['amp', 'dfplayer'].includes(p.model))) audio = new AudioContext();
     const inputs = (active.inputs = new Int32Array(
       new SharedArrayBuffer(4 * (project.parts.length * 3 + 2)),
     ));
@@ -392,6 +402,7 @@ async function run(hex) {
       const mid = Math.round(boards[project.board].adc / 2);
       inputs.set([p.values?.[0] || 0, p.values?.[1] ?? mid, p.values?.[2] ?? mid], 1 + i * 3);
     });
+    const play = playback(audio, inputs, report);
     document
       .querySelectorAll('canvas')
       .forEach((el) => el.getContext('2d').clearRect(0, 0, el.width, el.height));
@@ -399,20 +410,26 @@ async function run(hex) {
     let wasm;
     if (!hex) {
       state('编译中…', true);
-      const { code, board, variant } = project;
-      const result = await fetch('/compile', {
+      const { code, board, variant, libraries } = project;
+      const avr = board === 'uno' && $('#backend').value === 'avr';
+      const result = await fetch(avr ? '/uno' : '/compile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, board, variant }),
+        body: JSON.stringify({ code, board, variant, libraries }),
         signal: active.controller.signal,
       });
       if (!result.ok) throw Error(await result.text());
-      wasm = await result.arrayBuffer();
+      if (avr) {
+        hex = await result.text();
+        parseHex(hex);
+      } else wasm = await result.arrayBuffer();
     }
     if (session !== active) return;
     const worker = (active.worker = new Worker(hex ? 'avr.js' : 'runner.js', { type: 'module' }));
     worker.onmessage = (e) => {
-      if (session === active) frame(e.data);
+      if (session !== active) return;
+      if (e.data.playback) play(e.data.playback);
+      else frame(e.data);
     };
     worker.onerror = (e) => {
       if (session === active) {
@@ -462,6 +479,88 @@ function action(name, fn, detail = '') {
   return btn;
 }
 $('#close').onclick = () => dialog.close();
+$('#libraries').onclick = () => {
+  modal('Arduino 库管理');
+  paragraph(
+    'Uno R3 可切换到「AVR 固件」，由 Arduino CLI 根据 #include 自动选择原版库并运行，无需勾选。只编译可信草图。',
+  );
+  paragraph(
+    '按完整库名安装到本机 Arduino 用户库。勾选工程所需的源码库及依赖；依赖硬件的库不一定能在 Wasm 运行。',
+  );
+  paragraph(
+    '内置仿真接口无需安装：U8g2lib.h、Adafruit_SSD1306.h、RTClib.h、SD.h、DFRobotDFPlayerMini.h、Audio.h 等。',
+  );
+  const input = document.createElement('input');
+  input.className = 'lib-name';
+  input.placeholder = '库名，例如 U8g2 或 ArduinoJson';
+  content.append(input);
+  const install = action('安装到本机', () => refresh(input.value.trim()));
+  const status = paragraph('');
+  const list = document.createElement('div');
+  content.append(list);
+  function render(libs) {
+    list.replaceChildren();
+    const enabled = new Set(project.libraries);
+    for (const name of new Set([...enabled, ...libs.map((l) => l.name)])) {
+      const lib = libs.find((l) => l.name === name);
+      const label = document.createElement('label');
+      label.style.display = 'block';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = enabled.has(name);
+      const builtin = [
+        'U8g2',
+        'Adafruit SSD1306',
+        'Adafruit GFX Library',
+        'RTClib',
+        'DFRobotDFPlayerMini',
+      ].includes(name);
+      box.disabled = builtin && !box.checked;
+      label.append(box, ` ${name} · ${lib?.version ?? '未安装'}${builtin ? ' · 内置接口' : ''}`);
+      label.title = lib?.headers.join(', ') ?? '';
+      box.onchange = () => {
+        if (box.checked && enabled.size >= 64) {
+          box.checked = false;
+          status.textContent = '每个工程最多启用 64 个库';
+          return;
+        }
+        checkpoint();
+        if (box.checked) enabled.add(name);
+        else enabled.delete(name);
+        project.libraries = [...enabled];
+        save();
+      };
+      list.append(label);
+    }
+  }
+  async function refresh(name) {
+    if (name === '') {
+      status.textContent = '请输入完整库名';
+      return;
+    }
+    install.disabled = true;
+    status.textContent = name ? '正在安装…' : '正在读取已安装的库…';
+    try {
+      const response = await fetch('/libraries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      if (!response.ok) throw Error(await response.text());
+      const libs = await response.json();
+      render(libs);
+      status.textContent = name
+        ? `已安装 ${name}，请勾选需要的源码库。`
+        : `本机已安装 ${libs.length} 个用户库`;
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      install.disabled = false;
+    }
+  }
+  render([]);
+  refresh();
+};
 $('#examples').onclick = () => {
   modal('载入示例 · ' + boards[project.board].name);
   paragraph('替换当前电路和代码，可用撤销恢复。');
@@ -469,12 +568,14 @@ $('#examples').onclick = () => {
     action('板载 12×8 LED 点阵', () => replace(example(project.board, 'onboard')));
   for (const [k, title] of Object.entries({
     counter: '机械键轴 + OLED 计数器',
+    u8g2: 'U8g2 · SSD1306 显示',
     controls: '摇杆与大按键 · 彩屏联动',
     breadboard: '面包板 + LED 闪烁',
     blink: 'LED 闪烁',
     analog: '摇杆坐标与按键',
     clock: 'RTC 时钟 + LED 点阵',
     media: boards[project.board].uno ? 'TF 读卡器 + 麦克风' : 'TF 读卡器 + 麦克风 + MAX98357A',
+    dfplayer: 'DFPlayer Mini · TF 卡与扬声器',
     memory: '板卡与存储容量',
     inmp: 'INMP441 麦克风电平',
     tft: 'ST7735 · 1.8″ SPI 彩屏',
@@ -495,7 +596,7 @@ function add(spec) {
   let id = 1;
   while (project.parts.some((p) => p.id === id)) id++;
   const { x, y } = canvas.freeSpace(...size(spec));
-  project.parts.push({ ...spec, id, x, y });
+  project.parts.push({ ...spec, id, x, y, ...(spec.model === 'sd' ? { demo: false } : {}) });
   dialog.close();
   show();
   save();
@@ -578,8 +679,67 @@ function chooseCap() {
     button.className = 'cap-option';
   }
 }
+function chooseCard(target) {
+  modal(target ? `U${target.id} · TF 卡槽` : 'TF 卡盒');
+  paragraph('选择本地文件夹制卡。文件只在本页读取，不上传，不随工程保存。');
+  function insert(part, card) {
+    checkpoint();
+    part.demo = card === 'demo';
+    if (card && !part.demo) part.card = card;
+    else delete part.card;
+    dialog.close();
+    canvas.render();
+    save();
+  }
+  const slots = project.parts.filter((p) => ['sd', 'dfplayer'].includes(p.model));
+  if (target && (target.card || target.demo))
+    action(`弹出 · ${target.card?.name ?? '演示卡'}`, () => insert(target, null));
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.webkitdirectory = true;
+  picker.hidden = true;
+  picker.onchange = () => {
+    const files = [...picker.files];
+    if (!files.length) return;
+    cards.unshift({
+      id: crypto.randomUUID(),
+      name: files[0].webkitRelativePath.split('/')[0],
+      files: files.map((file) => ({
+        path: file.webkitRelativePath.slice(file.webkitRelativePath.indexOf('/')),
+        file,
+      })),
+    });
+    chooseCard(target);
+  };
+  content.append(picker);
+  action('从本地文件夹创建 TF 卡', () => picker.click());
+  for (const card of cards) {
+    const owner = slots.find((p) => p.card?.id === card.id);
+    const row = document.createElement('div');
+    row.className = 'tf-row';
+    const icon = document.createElement('span');
+    icon.className = 'tf-shape';
+    icon.textContent = 'micro TF';
+    const label = document.createElement('span');
+    label.textContent = `${card.name} · ${card.files.length} 个文件`;
+    row.append(icon, label);
+    content.append(row);
+    if (owner) action(`弹出 U${owner.id} · ${owner.name}`, () => insert(owner, null));
+    else {
+      for (const slot of target ? [target] : slots)
+        action(`插入 U${slot.id} · ${slot.name}`, () => insert(slot, card));
+      action('从卡盒移除', () => {
+        cards.splice(cards.indexOf(card), 1);
+        chooseCard(target);
+      });
+    }
+  }
+  if (target && !target.demo) action('插入演示卡', () => insert(target, 'demo'));
+  if (!slots.length) paragraph('添加 TF 读卡器或 DFPlayer Mini 后，点击卡槽插卡。');
+}
 $('#add').onclick = () => {
   modal('元件库');
+  action('TF 卡盒', () => chooseCard(), '从本地文件夹制卡、插卡与弹出');
   for (const [model, [name, pins]] of Object.entries(models))
     if (model === 'logic') action(name, () => custom(true), '自定义真值表');
     else if (model === 'mx') action(name, chooseKeyboard, 'X1 / X2 / X3 / X4 / 2×2');
@@ -661,12 +821,15 @@ $('#help').onclick = () => {
   paragraph('黑白圆圈切换灰度预览。打印会自动适配整张电路并附接线表，不受当前平移和缩放影响。');
   paragraph('点击运行仿真，然后按住橙色十字轴芯，观察 LED、OLED 与串口。修改草图或电路后重新运行。');
   paragraph(
+    '点击 TF 读卡器或 DFPlayer 的卡槽，从文件夹制卡并插入。卡盒只在当前页面有效，换卡后重新运行。',
+  );
+  paragraph(
     '依次点击两个引脚接线，Esc 取消；选中连线或元件后按 Delete 删除。拖动空白平移，滚轮缩放，双击元件板面放大丝印。',
   );
   paragraph(
     '面包板每列 A–E、F–J 各自导通，中央槽隔离。上下各有独立的正负轨，需要自行接电源和地。悬停查看引脚全名和同组孔。',
   );
-  paragraph('默认后端是 Arduino API 级 Wasm，不是 ESP32 固件。Uno 可通过导入 HEX 运行 AVR 指令。');
+  paragraph('默认使用 Arduino API 级 Wasm。Uno R3 可切换到 AVR 固件编译运行原版库，或直接导入 HEX。');
   paragraph(
     '元件库列出引脚顺序，自定义 JSON 可替换名称和引脚。KiCad 导入识别 J、P、CN、TP 连接器及同网焊盘。',
   );

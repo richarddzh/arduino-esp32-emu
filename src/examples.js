@@ -19,7 +19,26 @@ export function example(board, kind = 'counter') {
     pins.forEach((pin, i) => wires.push([`m:${pin === 'GND2' ? ground : pin}`, `${p.id}:${p.pins[i]}`]));
   }
   let code;
-  if (kind === 'counter') {
+  if (kind === 'u8g2') {
+    add('oled', 490, 90, ['GND2', power, scl, sda]);
+    code = `#include <U8g2lib.h>
+U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE);
+
+void setup() {
+  oled.begin();
+  oled.setFont(u8g2_font_6x10_tf);
+}
+
+void loop() {
+  oled.clearBuffer();
+  oled.drawFrame(0, 0, 128, 64);
+  oled.drawStr(10, 20, "Hello U8g2!");
+  oled.setCursor(10, 44);
+  oled.print(millis() / 1000);
+  oled.sendBuffer();
+  delay(200);
+}`;
+  } else if (kind === 'counter') {
     add('oled', 470, 73, ['GND2', power, scl, sda]);
     add('key', 478, 397, [key, 'GND2']);
     add('led', 658, 392, [led, 'GND2']);
@@ -90,8 +109,48 @@ void loop() {
     digitalRead(${key}));
   delay(200);
 }`;
+  } else if (kind === 'dfplayer') {
+    const [rx, tx, busy] = uno ? [10, 11, 7] : board === 'esp32' || s3 ? [16, 17, 4] : [4, 5, 6];
+    add('dfplayer', 530, 80, [board === 'esp32' ? 'VIN' : '5V', tx, rx]);
+    parts[0].demo = true;
+    add('speaker', 535, 520, []);
+    wires.push([`m:${ground}`, '1:GND'], [`m:${busy}`, '1:BUSY'], ['1:SPK2', '2:−'], ['1:SPK1', '2:+']);
+    code = `#include <DFRobotDFPlayerMini.h>
+${
+  uno
+    ? `#include <SoftwareSerial.h>
+SoftwareSerial playerSerial(${rx}, ${tx});`
+    : 'HardwareSerial playerSerial(1);'
+}
+DFRobotDFPlayerMini player;
+bool ready;
+
+void setup() {
+  Serial.begin(115200);
+  playerSerial.begin(9600${uno ? '' : `, SERIAL_8N1, ${rx}, ${tx}`});
+  pinMode(${busy}, INPUT);
+  ready = player.begin(playerSerial);
+  if (!ready) {
+    Serial.println("Check TF card and RX/TX");
+    return;
+  }
+  Serial.printf("Tracks: %d\\n", player.readFileCounts());
+  player.volume(15);
+  player.play(1);
+}
+
+void loop() {
+  if (ready && player.available()) {
+    if (player.readType() == DFPlayerPlayFinished) {
+      Serial.printf("Finished: %d BUSY: %d\\n", player.read(), digitalRead(${busy}));
+      player.next();
+    } else Serial.println("Playback error");
+  }
+  delay(50);
+}`;
   } else if (kind === 'media') {
     add('sd', 462, 55, ['GND2', power, ...boards[board].spi, cs]);
+    parts[0].demo = true;
     add('mic', 462, 326, ['GND2', power, analog[0]]);
     if (!uno) {
       const y = s3 ? 720 : 620;
@@ -100,6 +159,13 @@ void loop() {
       wires.push(['3:OUT-', '4:−'], ['3:OUT+', '4:+']);
     }
     code = `#include <SD.h>
+${
+  uno
+    ? ''
+    : `#include <Audio.h>
+Audio audio;
+`
+}
 
 void setup() {
   Serial.begin(115200);
@@ -110,11 +176,19 @@ void setup() {
   File f = SD.open("/demo.txt");
   while (f.available())
     Serial.print((char)f.read());
-  f.close();
+  f.close();${
+    uno
+      ? ''
+      : `
+  audio.setPinout(${audio.join(', ')});
+  audio.setVolume(10);
+  // "/" selects the first audio file on the card.
+  if (!audio.connecttoFS(SD, "/")) Serial.println("Check audio file and speaker");`
+  }
 }
 
 void loop() {
-  int level = analogRead(A0);
+  ${uno ? '' : 'audio.loop();\n  '}int level = analogRead(A0);
   Serial.printf("MIC: %d\\n", level);${
     uno
       ? ''

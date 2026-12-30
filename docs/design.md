@@ -9,7 +9,7 @@
 |M1 运行闭环|本地编译服务、独立执行线程、板卡描述|同一 C++ 草图能在八种板卡配置编译；错误标出 ino 行；死循环可停止|
 |M2 电路工作台|画布、网络、串口、示例、模型和工程文件|反复按键只在按下沿计数；断线影响读数；保存再载入仍能运行|
 |M3 扩展|声明式器件、KiCad 子板、Uno 固件|自定义开关及 PCB 能中继信号；HEX 校验失败不运行；AVR 控制外接 LED|
-|M4 后续：总线级|为 AVR 增加 TWI/SPI 总线从机，SSD1306 指令解码，SD 块设备|同一实板库编译的 HEX 与实物在指定输入下输出相同帧|
+|M4 总线级|AVR TWI 接入 SSD1306、RTC 和 EEPROM；SPI 从机、SD 块设备待实现|原版 U8g2 的 Uno 固件通过总线在 OLED 上绘制文字与边框|
 |M5 后续：ESP32 固件|先固定一个芯片与 ESP-IDF 版本，单独进程对接 Espressif QEMU|先启动指定 flash 镜像，核对 UART，再做 GPIO 双向桥；未验证外设不宣称支持|
 
 ## 02 · 决策记录
@@ -20,6 +20,8 @@
 flowchart LR
   UI[编辑器与画布] -->|POST /compile| Server[Node HTTP]
   Server --> Clang[Clang Worker / 虚拟文件系统]
+  UI -->|POST /uno| CLI[Arduino CLI / arduino:avr:uno]
+  CLI -->|HEX| UI
   Clang -->|wasm| UI
   UI -->|工程快照 + wasm| Sketch[Sketch Worker]
   UI -->|工程快照 + HEX| AVR[AVR Worker]
@@ -29,7 +31,7 @@ flowchart LR
   Net -->|灯、串口、帧、声音| UI
 ```
 
-**执行契约**：草图以单个 C++17 翻译单元编译；`_initialize → setup → loop`，不做正则转译。导入仅限 `lab` 和最少 WASI 桩，草图不获宿主文件或网络能力。草图时钟使用运行线程单调时间，`delay` 通过 Atomics.wait 让出 CPU；为交互性每轮额外让出约 1 ms。不是周期精确时钟。另一路解析 Intel HEX 的地址和校验和，在 AVR8js 执行 ATmega328P 指令，不把高层设备 API 注入二进制。
+**执行契约**：草图与启用的 C/C++ 库分别编译链接；`_initialize → setup → loop`，不做正则转译。导入仅限 `lab` 和最少 WASI 桩。用户选中的 TF 文件夹以浏览器 File 快照传给 Worker，按需分块读取；不随工程保存。音频由主线程解码，播放结束通过共享槽和播放序号反馈，避免旧曲结束事件影响新曲。草图时钟使用运行线程单调时间，`delay` 通过 Atomics.wait 让出 CPU；为交互性每轮额外让出约 1 ms。另一路解析 Intel HEX 的地址和校验和，在 AVR8js 执行 ATmega328P 指令，AVRTWI 与 Wasm Wire 共用 OLED 和时钟总线模型。
 
 **状态所有权**：主线程持有唯一可编辑工程。开始运行时冻结拓扑快照，开关与 ADC 通过共享整数数组更新（版本号、每个元件三槽、等待槽），拓扑变更停止旧实例，移动只改布局。停止销毁 Worker 并关闭音源，丢弃过期编译返回。串口和显示按帧汇总，限制串口长度。工程不序列化 CPU 寄存器和运行态。
 
@@ -39,7 +41,7 @@ flowchart LR
 
 ### 依赖与运行边界
 
-[安装、版本和磁盘用量](../README.md#依赖与离线运行)以锁文件为准。`npm ci` 负责将 YoWASP、目标资源和构建依赖装入项目。`npm start` 的 `prestart` 用 esbuild 生成 `public/app.js` 和 `public/avr.js`；两者均非源码。服务启动时不预加载 LLVM。首次请求 `/compile` 才创建 Node Worker；`@yowasp/clang` 在该线程的虚拟文件系统内加载 WASI 资源、`Arduino.h`、板卡配置生成的 `Target.h` 和用户代码，Clang++、LLD 输出 Wasm reactor。重复请求按包含板卡、容量和源码的请求体缓存最近一次结果。编译器不调用本机 gcc、Arduino CLI 或网络构建服务。浏览器必须从带 COOP/COEP 的回环 HTTP 服务启动，不能直接通过 file 协议运行。
+[安装、版本和磁盘用量](../README.md#依赖与离线运行)以锁文件为准。`npm ci` 安装 YoWASP、目标资源和构建依赖。`npm start` 的 `prestart` 用 esbuild 生成 `public/app.js` 和 `public/avr.js`；两者均非源码。首次请求 `/compile` 才创建 Node Worker；Clang/LLD 在虚拟文件系统中编译 Wasm。工程的可选 `libraries` 保存库名，使用外部源码时跳过结果缓存。`/libraries` 通过本机 Arduino CLI 枚举或按名称安装用户库；`/uno` 在临时目录生成 Uno 固件，返回 HEX 后清理。默认 Wasm 示例不依赖 CLI。浏览器必须从带 COOP/COEP 的回环 HTTP 服务启动。
 
 ### 板卡、元件与实物参考
 

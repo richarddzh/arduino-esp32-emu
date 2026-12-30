@@ -8,11 +8,13 @@ test('examples have valid endpoints and compile on each target', async () => {
   for (const board of Object.keys(boards))
     for (const kind of [
       'counter',
+      'u8g2',
       'blink',
       'breadboard',
       'clock',
       'analog',
       'media',
+      'dfplayer',
       'memory',
       'inmp',
       'tft',
@@ -25,6 +27,30 @@ test('examples have valid endpoints and compile on each target', async () => {
       const bytes = await compile(validate(example(board, kind)).code, board);
       assert.ok(WebAssembly.validate(bytes), `${board}/${kind}`);
     }
+});
+test('Arduino library sources link nested C and C++ files with the sketch', async () => {
+  const bytes = await compile(
+    `#include <Counter.h>
+    void setup(){ countPin(4); }
+    void loop(){}`,
+    'esp32',
+    undefined,
+    [
+      {
+        'Counter.h': 'void countPin(int);',
+        'Counter.cpp':
+          '#include <Arduino.h>\n#include "detail/count.h"\nvoid countPin(int p){ digitalWrite(p,count()); }',
+        detail: { 'count.h': 'extern "C" int count();', 'count.c': 'int count(void){ return 23; }' },
+      },
+    ],
+  );
+  let output;
+  const { instance } = await WebAssembly.instantiate(bytes, {
+    lab: { write: (pin, n) => (output = [pin, n]) },
+  });
+  instance.exports._initialize();
+  instance.exports.initSketch();
+  assert.deepEqual(output, [4, 23]);
 });
 test('ESP profiles control target macros, memory queries and PSRAM detection', async () => {
   for (const [board, variant, expected] of [

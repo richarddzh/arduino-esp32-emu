@@ -292,6 +292,10 @@ export const models = {
   ds3231: ['DS3231 + AT24C32', 'GND VCC SCL SDA SQW 32K GND2 VCC2 SCL2 SDA2'],
   pcf: ['RTC PCF8563T', 'GND VCC SCL SDA INT CLK'],
   sd: ['TF 读卡器', 'GND VCC SCK MOSI MISO CS'],
+  dfplayer: [
+    'DFRobot DFPlayer Mini · DFR0299',
+    'VCC RX TX DAC_R DAC_L SPK2 GND SPK1 IO1 GND2 IO2 ADKEY1 ADKEY2 USB+ USB- BUSY',
+  ],
   matrix: ['LED 点阵 8×8', 'GND VCC DIN'],
   amp: ['MAX98357A', 'GND VIN BCLK LRC DIN GAIN SD OUT- OUT+'],
   speaker: ['扬声器 4Ω', '− +'],
@@ -460,10 +464,19 @@ export function parsePCB(text, name) {
 }
 
 export const endpoint = (part, i) => `${part.id}:${part.pins[i]}`;
+export function validLibraries(names) {
+  return (
+    names === undefined ||
+    (Array.isArray(names) &&
+      names.length <= 64 &&
+      names.every((name) => typeof name === 'string' && name.trim() && name.length <= 100))
+  );
+}
 export function validate(project) {
   if (
     !Object.hasOwn(boards, project.board) ||
     typeof project.code !== 'string' ||
+    !validLibraries(project.libraries) ||
     !Array.isArray(project.parts) ||
     !Array.isArray(project.wires) ||
     project.parts.length > 100
@@ -503,6 +516,8 @@ export function validate(project) {
         throw Error('AT24C32 存储内容无效');
     }
     delete p.values;
+    delete p.card;
+    if (p.demo !== undefined && typeof p.demo !== 'boolean') throw Error('演示卡状态无效');
     if (
       !Number.isSafeInteger(p.id) ||
       p.id <= 0 ||
@@ -563,6 +578,7 @@ export function circuit({ board, variant, parts, wires }, inputs) {
     }
     for (const [a, b] of wires) join(a, b);
     parts.forEach((p, i) => {
+      if (p.model === 'dfplayer') join(endpoint(p, 6), endpoint(p, 9));
       for (const group of p.nets)
         for (const pin of group.slice(1)) join(`${p.id}:${group[0]}`, `${p.id}:${pin}`);
       if (inputs[1 + i * 3]) {
@@ -586,6 +602,17 @@ export function circuit({ board, variant, parts, wires }, inputs) {
   }
   const gates = parts.filter((p) => p.model === 'logic');
   const clocks = parts.filter((p) => p.model === 'ds3231');
+  const players = parts.filter((p) => p.model === 'dfplayer');
+  const busy = new Set();
+  const supplied = (p) => power(endpoint(p, 0)) && ground(endpoint(p, 6));
+  function speaker(neg, pos) {
+    return (
+      !connected(neg, pos) &&
+      parts.some(
+        (s) => s.model === 'speaker' && connected(neg, endpoint(s, 0)) && connected(pos, endpoint(s, 1)),
+      )
+    );
+  }
   const pins = headers.filter((p) => Number.isInteger(p) && !reserved.includes(p));
   function checkPin(pin) {
     if (reserved.includes(pin)) throw Error(`GPIO${pin} 已被八线存储器占用`);
@@ -595,6 +622,8 @@ export function circuit({ board, variant, parts, wires }, inputs) {
     if (ground(a)) return 0;
     if (power(a)) return 255;
     for (const [pin, value] of outputs) if (connected(a, gpio(pin))) return value;
+    for (const p of players)
+      if (supplied(p) && connected(a, endpoint(p, 15))) return busy.has(p.id) ? 0 : 255;
     for (const clock of clocks) {
       if (!powered(clock)) continue;
       if (clock.oscillator !== false && connected(a, endpoint(clock, 5)))
@@ -667,8 +696,37 @@ export function circuit({ board, variant, parts, wires }, inputs) {
       if (model === 'rtc') return matches.concat(devices('ds3231', pins));
       return model === 'oled' ? matches.concat(devices('oledSlot', pins)) : matches;
     },
+    cardId(cs) {
+      return devices('sd', [...config.spi, cs])[0];
+    },
     card(cs) {
       return devices('sd', [...config.spi, cs]).length > 0;
+    },
+    player(rx, tx) {
+      refresh();
+      if (rx === tx || !pins.includes(rx) || !pins.includes(tx) || connected(gpio(rx), gpio(tx))) return;
+      return players.find(
+        (p) => supplied(p) && connected(endpoint(p, 1), gpio(tx)) && connected(endpoint(p, 2), gpio(rx)),
+      )?.id;
+    },
+    playerKeys(p) {
+      refresh();
+      if (!supplied(p)) return 0;
+      let mask = 0;
+      for (const [bit, index] of [8, 10, 11, 12].entries()) {
+        const a = endpoint(p, index);
+        if (ground(a) || [...outputs].some(([pin, value]) => !value && connected(a, gpio(pin))))
+          mask |= 1 << bit;
+      }
+      return mask;
+    },
+    playing(p, active) {
+      refresh();
+      if (active) busy.add(p.id);
+      else busy.delete(p.id);
+      const a = endpoint(p, 5),
+        b = endpoint(p, 7);
+      return supplied(p) && (speaker(a, b) || speaker(b, a));
     },
     tft(cs, dc, rst, mosi, sck, model = 'tft') {
       refresh();
@@ -691,24 +749,14 @@ export function circuit({ board, variant, parts, wires }, inputs) {
       );
       return index === -1 ? -1 : inputs[2 + index * 3];
     },
-    amplifiers(pin) {
+    amplifiers(pin, bclk = config.audio?.[0], lrc = config.audio?.[1]) {
       if (!config.audio) return [];
-      const ids = devices('amp', [...config.audio.slice(0, 2), pin]);
+      const ids = devices('amp', [bclk, lrc, pin]);
       return parts
         .filter((p) => {
           if (!ids.includes(p.id) || (p.pins.length >= 7 && ground(endpoint(p, 6)))) return false;
           if (p.pins.length < 9) return true;
-          const neg = endpoint(p, 7),
-            pos = endpoint(p, 8);
-          return (
-            !connected(neg, pos) &&
-            parts.some(
-              (s) =>
-                s.model === 'speaker' &&
-                connected(neg, endpoint(s, 0)) &&
-                connected(pos, endpoint(s, 1)),
-            )
-          );
+          return speaker(endpoint(p, 7), endpoint(p, 8));
         })
         .map((p) => p.id);
     },

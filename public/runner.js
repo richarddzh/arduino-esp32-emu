@@ -1,9 +1,13 @@
 import { circuit } from './circuit.js';
 import { colorDisplay } from './tft.js';
 import { clockBus } from './clock.js';
+import { mediaBus } from './media.js';
+import { oledBus } from './oled.js';
 
 self.onmessage = async ({ data: { project, wasm, inputs } }) => {
   const net = circuit(project, inputs);
+  const oled = oledBus(net);
+  const media = mediaBus(project, net, inputs, (playback) => postMessage({ playback }));
   const writes = new Map();
   const clock = clockBus(project, net, (id, bytes) => writes.set(id, bytes));
   const tft = colorDisplay(net, 'tft');
@@ -14,7 +18,6 @@ self.onmessage = async ({ data: { project, wasm, inputs } }) => {
   let x = 0,
     y = 0,
     size = 1,
-    card = false,
     serial = '',
     last = 0,
     start,
@@ -25,6 +28,8 @@ self.onmessage = async ({ data: { project, wasm, inputs } }) => {
   ctx.fillStyle = '#b9f5ff';
   ctx.textBaseline = 'top';
   function flush() {
+    media.poll();
+    oled.flush(frames);
     tft.flush(frames);
     st7789.flush(frames);
     postMessage({
@@ -43,10 +48,21 @@ self.onmessage = async ({ data: { project, wasm, inputs } }) => {
     serial = '';
     last = performance.now();
   }
+  function string(ptr) {
+    const bytes = new Uint8Array(memory.buffer, ptr);
+    const end = bytes.subarray(0, 65536).indexOf(0);
+    if (end < 0) throw Error('字符串过长或没有结束符');
+    return decoder.decode(bytes.subarray(0, end));
+  }
   const lab = {
     ...net,
+    dfCommand: media.dfCommand,
+    tfOpen: (ptr) => media.open(string(ptr)),
+    tfRead: media.read,
+    audioFile: (b, l, d, ptr, v) => media.audioFile(b, l, d, ptr ? string(ptr) : null, v),
     i2cTransfer(secondary, address, ptr, len, read) {
       const bytes = new Uint8Array(memory.buffer, ptr, len);
+      if (address === 0x3c) return read ? 0 : oled.transmit(secondary, bytes);
       return read ? clock.receive(secondary, address, bytes) : clock.transmit(secondary, address, bytes);
     },
     rtcOutput: clock.output,
@@ -61,10 +77,7 @@ self.onmessage = async ({ data: { project, wasm, inputs } }) => {
       } while (performance.now() < end);
     },
     print(channel, ptr) {
-      const bytes = new Uint8Array(memory.buffer, ptr);
-      const end = bytes.subarray(0, 65536).indexOf(0);
-      if (end < 0) throw Error('字符串过长或没有结束符');
-      const text = decoder.decode(bytes.subarray(0, end));
+      const text = string(ptr);
       if (channel === 2) return tft.print(text);
       if (channel === 3) return st7789.print(text);
       if (!channel) {
@@ -122,10 +135,10 @@ self.onmessage = async ({ data: { project, wasm, inputs } }) => {
       if (kind === 1) return net.i2c('oled', arg).length > 0;
       if (kind === 2) return net.i2c('rtc', arg).length > 0;
       if (kind === 3) return net.i2c('rtc', arg).length ? Math.floor(Date.now() / 1000) : 0;
-      if (kind === 4) card = net.card(arg);
+      if (kind === 4) return media.mount(arg);
       if (kind === 6) return net.i2c('pcf').length > 0;
       if (kind === 7) return net.i2c('pcf').length ? Math.floor(Date.now() / 1000) : 0;
-      return card;
+      return 0;
     },
     sound(pin, hz, ms) {
       for (const id of net.amplifiers(pin)) sounds.set(id, { hz, ms });

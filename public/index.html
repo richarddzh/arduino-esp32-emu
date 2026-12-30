@@ -20,7 +20,13 @@
   <main>
     <section id="code">
       <div class="filebar">
-        <span><b> C++ </b> sketch.ino</span><small id="saved">本地自动保存</small>
+        <span><b> C++ </b> sketch.ino</span>
+        <button id="libraries">库管理</button>
+        <select id="backend" aria-label="仿真引擎" hidden>
+          <option value="wasm">Wasm</option>
+          <option value="avr">AVR 固件</option>
+        </select>
+        <small id="saved">本地自动保存</small>
       </div>
       <div id="editor"></div>
       <div class="serialbar">

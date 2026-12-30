@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -89,7 +90,7 @@ test('S3 profile persists across example load and selects the right compilation 
   await expect(page.locator('#serial')).toContainText('PSRAM: 0 MB');
 });
 test('model pin labels are visible, non-overlapping and never ellipsized', async ({ page }) => {
-  for (const name of ['机械键轴', 'TF 读卡器', 'INMP441', 'RTC 时钟', '摇杆坐标']) {
+  for (const name of ['机械键轴', 'TF 读卡器', 'DFPlayer Mini', 'INMP441', 'RTC 时钟', '摇杆坐标']) {
     await page.click('#examples');
     await page.locator('#content button').filter({ hasText: name }).click();
     const errors = await page.locator('.part').evaluateAll((parts) =>
@@ -403,6 +404,120 @@ test('monochrome print fits the circuit after zooming and lists each wire', asyn
   expect(clipped).toBe(false);
   await page.emulateMedia({ media: 'screen' });
   await expect.poll(() => page.locator('#scene').evaluate((el) => el.style.transform)).toBe(before);
+});
+test('local TF card moves between DFPlayer and MAX98357A and produces non-silent output', async ({
+  page,
+}, info) => {
+  const folder = info.outputPath('music-card');
+  mkdirSync(join(folder, 'mp3'), { recursive: true });
+  writeFileSync(join(folder, 'demo.txt'), 'Mounted local TF');
+  const wav = Buffer.alloc(44 + 16000);
+  wav.write('RIFF');
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(16000, 40);
+  for (let i = 0; i < 8000; i++)
+    wav.writeInt16LE(Math.round(16000 * Math.sin((i * Math.PI) / 10)), 44 + 2 * i);
+  writeFileSync(join(folder, 'mp3', '0001.wav'), wav);
+  await page.evaluate(() => {
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (node, ...args) {
+      if (node === this.context.destination) {
+        window.meter = this.context.createAnalyser();
+        connect.call(this, window.meter);
+      }
+      return connect.call(this, node, ...args);
+    };
+  });
+  const audible = () =>
+    page.evaluate(() => {
+      if (!window.meter) return false;
+      const data = new Float32Array(2048);
+      window.meter.getFloatTimeDomainData(data);
+      return data.some((x) => Math.abs(x) > 0.02);
+    });
+  await page.click('#examples');
+  await page.getByText(/DFPlayer Mini/).click();
+  await page.click('.tf-slot');
+  await page.setInputFiles('#content input[type=file]', folder);
+  await page.getByText('插入 U1', { exact: false }).click();
+  await expect(page.locator('.tf-slot')).toContainText('music-card');
+  await page.click('#run');
+  await expect(page.locator('#serial')).toContainText('Tracks: 1', { timeout: 20000 });
+  await expect.poll(audible).toBe(true);
+  await expect(page.locator('#serial')).toContainText('Finished: 1 BUSY: 1');
+  expect(await page.evaluate(() => localStorage.getItem('pinlab.project.v1'))).not.toContain(
+    'music-card',
+  );
+  await page.click('.tf-slot');
+  await page.getByText('弹出 · music-card').click();
+  await page.click('#run');
+  await expect(page.locator('#serial')).toContainText('Check TF card');
+  await page.click('#run');
+  await page.evaluate(() => (window.meter = null));
+  await page.click('#examples');
+  await page.getByText(/TF 读卡器/).click();
+  await page.click('.tf-slot');
+  await page.getByText('插入 U1', { exact: false }).click();
+  await page.click('#run');
+  await expect(page.locator('#serial')).toContainText('Mounted local TF');
+  await expect.poll(audible).toBe(true);
+});
+for (const engine of ['wasm', 'avr'])
+  test(`U8g2 ${engine} draws text inside the frame on the wired OLED`, async ({ page }) => {
+    test.skip(engine === 'avr' && !process.env.PINLAB_AVR, 'Requires Arduino CLI, arduino:avr and U8g2');
+    test.setTimeout(120000);
+    await page.selectOption('#board', 'uno');
+    await page.click('#examples');
+    await page.getByText(/U8g2/).click();
+    await page.selectOption('#backend', engine);
+    await page.click('#run');
+    await expect(page.locator('#status')).toContainText(engine === 'avr' ? 'AVR' : 'Wasm', {
+      timeout: 90000,
+    });
+    await expect
+      .poll(
+        () =>
+          page.locator('.oled canvas').evaluate((canvas) => {
+            const ctx = canvas.getContext('2d');
+            return (
+              ctx.getImageData(0, 0, 1, 1).data[3] === 255 &&
+              ctx.getImageData(5, 5, 115, 20).data.some((value) => value)
+            );
+          }),
+        { timeout: 15000 },
+      )
+      .toBe(true);
+  });
+test('library manager enables an installed ArduinoJson library in the Wasm sketch', async ({ page }) => {
+  test.skip(!process.env.PINLAB_ARDUINOJSON, 'Requires Arduino CLI and ArduinoJson 7');
+  await page.click('#libraries');
+  await page.getByLabel(/ArduinoJson ·/).check();
+  await page.click('#close');
+  await page.reload();
+  await page.click('#open');
+  await page.getByText('Arduino 草图').click();
+  await page.setInputFiles('#file', {
+    name: 'json.ino',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(`#include <ArduinoJson.h>
+void setup() {
+  JsonDocument doc;
+  deserializeJson(doc, R"({"value":42})");
+  Serial.println(doc["value"].as<int>());
+}
+void loop(){ delay(100); }`),
+  });
+  await page.click('#run');
+  await expect(page.locator('#serial')).toContainText('42', { timeout: 20000 });
 });
 test('analog and TF models', async ({ page }) => {
   await page.click('#examples');

@@ -29,6 +29,8 @@ export function size(p) {
       return [Math.max(252, width * 4 + 20), 398];
     case 'amp':
       return [Math.max(254, 4 * width + 25), 274];
+    case 'dfplayer':
+      return [Math.max(344, 2 * width + 188), 344];
     case 'speaker':
       return [Math.max(194, width + 164), 139];
     case 'inmp':
@@ -129,7 +131,7 @@ function route(start, end, i) {
   return `${from}H${mid}V${ey}${to}`;
 }
 
-export function workspace(get, checkpoint, save, setInput) {
+export function workspace(get, checkpoint, save, setInput, chooseCard) {
   let zoom = 1,
     tx = 0,
     ty = 0,
@@ -575,6 +577,16 @@ export function workspace(get, checkpoint, save, setInput) {
       el = partBox(p, w, h);
     if (p.model !== 'breadboard') el.innerHTML = componentArt(p.model, w, h);
     element(el, 'div', 'label', p.name);
+    if (p.model === 'sd' || p.model === 'dfplayer') {
+      const name = p.card?.name ?? (p.demo ? '演示卡' : '');
+      const slot = element(el, 'button', 'tf-slot');
+      slot.title = name ? `TF 卡 · ${name} · 换卡或弹出` : '插入 TF 卡';
+      slot.classList.toggle('inserted', !!name);
+      element(slot, 'span', 'tf-shape', 'micro TF');
+      element(slot, 'span', 'tf-name', name || '插入 TF 卡');
+      slot.onclick = () => chooseCard(p);
+      if (p.model === 'dfplayer') element(el, 'div', 'track', 'DFR0299');
+    }
     if (p.model === 'ds3231') return drawClock(el, p, w);
     if (p.model === 'mx') {
       const { cols } = layouts[p.layout];
@@ -642,6 +654,19 @@ export function workspace(get, checkpoint, save, setInput) {
       input.oninput = () => setInput(p, 1, Number(input.value));
     }
     p.pins.forEach((name, i) => {
+      if (p.model === 'dfplayer') {
+        const left = i < 8;
+        pin(
+          el,
+          p,
+          endpoint(p, i),
+          name,
+          left ? 21 : w - 21,
+          23 + (left ? i : 15 - i) * 42.5,
+          left ? 'left' : 'right',
+        );
+        return;
+      }
       if (p.model === 'pushbutton') {
         pin(el, p, endpoint(p, i), name, w - 17, 68 + 32 * i, 'right');
         return;
