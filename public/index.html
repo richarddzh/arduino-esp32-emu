@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>PinLab · 电路实验室</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="style.css" />
+  <header>
+    <strong><i data-icon="cpu"></i>PinLab</strong>
+    <span class="divider"></span>
+    <select id="board" aria-label="开发板"></select>
+    <select id="variant" aria-label="Flash / PSRAM"></select>
+    <button id="examples"><i data-icon="book"></i>示例</button>
+    <div class="grow"></div>
+    <button id="open"><i data-icon="folder"></i>导入</button>
+    <button id="save"><i data-icon="download"></i>导出</button>
+    <span class="divider"></span>
+    <button id="run"><i data-icon="play"></i>运行仿真</button>
+  </header>
+  <main>
+    <section id="code">
+      <div class="filebar">
+        <span><b> C++ </b> sketch.ino</span><small id="saved">本地自动保存</small>
+      </div>
+      <div id="editor"></div>
+      <div class="serialbar">
+        <i data-icon="terminal"></i>串口监视器
+        <div class="grow"></div>
+        <small>115200 baud</small><button id="clear" title="清空串口"><i data-icon="trash"></i></button>
+      </div>
+      <pre id="serial" aria-live="polite"></pre>
+    </section>
+    <section id="workspace">
+      <div id="tools">
+        <button id="add"><i data-icon="plus"></i>添加元件</button>
+        <button id="custom"><i data-icon="box"></i>自定义</button>
+        <button id="pcb"><i data-icon="board"></i>导入 PCB</button>
+        <div class="grow"></div>
+        <button id="wireLabels" title="连线引脚标注" aria-label="连线引脚标注" aria-pressed="true">
+          <i data-icon="tag"></i>
+        </button>
+        <button id="mono" title="灰度预览" aria-label="灰度预览" aria-pressed="false">
+          <i data-icon="contrast"></i>
+        </button>
+        <button id="print" title="打印电路与接线表" aria-label="打印电路与接线表">
+          <i data-icon="print"></i>
+        </button>
+        <button id="probe" title="引脚监视器" aria-label="引脚监视器" aria-pressed="false">
+          <i data-icon="probe"></i>
+        </button>
+        <button id="undo" title="撤销电路编辑"><i data-icon="undo"></i></button>
+        <button id="remove" title="删除选中项"><i data-icon="trash"></i></button>
+      </div>
+      <div id="viewport">
+        <div id="scene">
+          <svg id="wires" width="800" height="580"></svg>
+          <div id="parts"></div>
+        </div>
+        <aside id="signals" hidden></aside>
+        <div id="zoom">
+          <button id="minus" title="缩小"><i data-icon="minus"></i></button><span id="percent"></span
+          ><button id="plus" title="放大"><i data-icon="plus"></i></button
+          ><button id="fit" title="适应画布"><i data-icon="fit"></i></button>
+        </div>
+        <div id="hint"></div>
+      </div>
+      <footer>
+        <span id="wireInfo" class="pin-info" role="status"></span>
+        <span id="status">就绪</span><span id="count"></span>
+        <div class="grow"></div>
+        <button id="help"><i data-icon="help"></i>操作指南</button>
+      </footer>
+    </section>
+  </main>
+  <section id="paper"></section>
+  <dialog>
+    <div class="heading">
+      <h2></h2>
+      <button id="close" title="关闭"><i data-icon="close"></i></button>
+    </div>
+    <div id="content"></div>
+  </dialog>
+  <input type="file" id="file" hidden />
+  <script type="module" src="app.js"></script>
+</html>

@@ -1,0 +1,5 @@
+node_modules/
+public/app.js
+public/avr.js
+test-results/
+playwright-report/

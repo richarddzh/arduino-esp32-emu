@@ -1,0 +1,5 @@
+{
+  "name": "MX Brown",
+  "model": "key",
+  "pins": ["COM", "NO"]
+}

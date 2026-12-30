@@ -1,0 +1,6 @@
+{
+  "name": "74HC86 XOR",
+  "model": "logic",
+  "pins": ["GND", "VCC", "A", "B", "Y"],
+  "table": "0110"
+}
